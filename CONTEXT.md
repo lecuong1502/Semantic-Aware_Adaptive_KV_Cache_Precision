@@ -447,9 +447,10 @@ _Avoid_: floor, offset
 
 **Survival matrix**:
 The survival experiment run under each condition B1 to B6, and B8 (#206),
-against each contention scenario, three runs a cell (#190, #191): whether a 32K
-generation completes, and how its engine reacts. A cell is a condition
-and a scenario; a matrix run, one of its runs, by its seed.
+against each contention scenario, three runs a cell in #191 and five in #216:
+whether a 32K generation completes, and how its engine reacts. A cell is a
+condition and a scenario; a matrix run, one of its runs, by its seed. Since
+#216 its generation prefills 16K and decodes the rest (ADR-0014).
 
 **Survival timeline**:
 Two survival runs against time, an adaptive engine's and a static one's under

@@ -149,6 +149,9 @@ def test_the_matrix_decodes_the_second_half_of_its_session():
     assert g == matrix.Generation(prompt_positions=16384, new_tokens=16384, contention_at=16384)
     assert g.positions == matrix.PREFILLED.positions == 32767
     assert matrix.PREFILLED == matrix.Generation(32704, 64, 16384)   # #191's
+    # S5's step keeps the survival experiment's generation, which its summary reads
+    assert matrix.generation_of("S5") == matrix.PREFILLED
+    assert {matrix.generation_of(s) for s in matrix.SCHEDULED} == {g}
 
 
 def test_the_runs_logged_at_the_same_code_are_taken_up(tmp_path):
@@ -163,9 +166,11 @@ def test_the_runs_logged_at_the_same_code_are_taken_up(tmp_path):
     logged("other", condition="B6", scenario="S2", run=2)
     logged("m", engine="adaptive")  # the survival experiment's own, before the matrix
     logged("m", matrix.PREFILLED, condition="B4", scenario="S1", run=0)   # #191's generation
+    logged("m", matrix.PREFILLED, condition="B2", scenario="S5", run=0)   # S5's own
+    logged("m", condition="B3", scenario="S5", run=0)                    # not S5's
     commit = benchlog.read(log)[0]["git_commit"]
-    assert matrix.logged(commit, "m", log) == {matrix.MatrixRun("B6", "S2", 1)}
-    assert matrix.logged(commit, "m", log, matrix.PREFILLED) == {matrix.MatrixRun("B4", "S1", 0)}
+    assert matrix.logged(commit, "m", log) == {matrix.MatrixRun("B6", "S2", 1),
+                                               matrix.MatrixRun("B2", "S5", 0)}
     assert matrix.logged("another commit", "m", log) == set()
 
 
@@ -235,3 +240,5 @@ def test_the_matrix_tool_names_each_run_s_engine_and_takes_up_the_logged(tmp_pat
     args = tool.argparse.Namespace(issue=191, model="m", log=log)
     b2 = tool.command(matrix.MatrixRun("B2", "S3", 2), out_dir / "x.csv.gz", args)
     assert b2[2:7] == ["static", "--kv-tier", "INT4", "--scenario", "S3"]
+    s5 = tool.command(matrix.MatrixRun("B8", "S5", 0), out_dir / "y.csv.gz", args)
+    assert s5[s5.index("--prompt-positions") + 1] == "32704"

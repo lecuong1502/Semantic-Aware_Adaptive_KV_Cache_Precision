@@ -327,15 +327,22 @@ def run_of(entry: dict) -> MatrixRun | None:
     return MatrixRun(config["condition"], config["scenario"], config["run"])
 
 
-def logged(commit: str, model: str, log: str | Path = benchlog.DEFAULT_LOG,
-           generation: Generation = GENERATION) -> set[MatrixRun]:
-    """The runs of the matrix on `model` and `generation` logged at the
-    code of `commit` (benchlog.same_code): a matrix stopped part way is
-    taken up from them."""
+def generation_of(scenario: str) -> Generation:
+    """A scenario's generation: the matrix's for S1 to S4, and for S5's
+    step the survival experiment's own, PREFILLED, which S5's cells are
+    summarised from (survival_summary.S5_GENERATION)."""
+    return PREFILLED if scenario == "S5" else GENERATION
+
+
+def logged(commit: str, model: str, log: str | Path = benchlog.DEFAULT_LOG) -> set[MatrixRun]:
+    """The runs of the matrix on `model`, each on its scenario's generation,
+    logged at the code of `commit` (benchlog.same_code): a matrix stopped
+    part way is taken up from them."""
     if not Path(log).exists():
         return set()
     same_code = benchlog.same_code_as(commit, log)
     return {run for e in benchlog.read(log)
             if (run := run_of(e)) is not None and e["model"] == model
-            and all(e["config"].get(k) == v for k, v in generation._asdict().items())
+            and all(e["config"].get(k) == v
+                    for k, v in generation_of(run.scenario)._asdict().items())
             and same_code(e["git_commit"])}

@@ -17,9 +17,10 @@ balanced; a run already logged at the same code is not run again, so the
 same command takes it up. A run stopped part way leaves its recording,
 which is kept; the run again records beside it, numbered.
 
-The S5 cells the survival experiment has not run, B2, B3 and B5, are the
-same command with `--scenarios S5 --runs 1 --conditions B2 B3 B5`; B8's,
-with `--conditions B8`.
+S5's cells are the same command with `--scenarios S5 --runs 1`. S5 keeps
+the survival experiment's own generation, 32704 prefilled and 64 decoded
+(survival_matrix.generation_of), which S5's cells are summarised from;
+#216 runs all seven conditions there at its code.
 
 On the RTX 4050, #191's 72 runs of B1 to B6 took about 30 GPU-hours, before
 the engine was made faster (#204, #205, #213). On the faster engine a run
@@ -61,10 +62,11 @@ def command(run: matrix.MatrixRun, out: Path, args: argparse.Namespace) -> list[
     condition = matrix.CONDITIONS[run.condition]
     engine = (["adaptive", "--score-source", condition.score_source] if condition.adaptive
               else ["static", "--kv-tier", condition.kv_tier])
-    g = matrix.GENERATION
+    generation = matrix.generation_of(run.scenario)
     return [sys.executable, str(EXPERIMENT), *engine, "--scenario", run.scenario,
-            "--run", str(run.run), "--prompt-positions", str(g.prompt_positions),
-            "--new-tokens", str(g.new_tokens), "--contention-at", str(g.contention_at),
+            "--run", str(run.run), "--prompt-positions", str(generation.prompt_positions),
+            "--new-tokens", str(generation.new_tokens),
+            "--contention-at", str(generation.contention_at),
             "--out", str(out), "--issue", str(args.issue),
             "--model", args.model, "--log", str(args.log)]
 

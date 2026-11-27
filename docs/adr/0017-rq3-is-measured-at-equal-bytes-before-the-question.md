@@ -624,3 +624,40 @@ again beside ZipCache.
 attention score is read, and at 70% the one that loses to it is ours. The claim
 the paper makes is therefore the mechanism's: a runtime planner that takes any
 score, not that this score is the best.
+
+---
+
+## Amendment (#216): every RQ3 task again on one commit, and the needles' full set at 32K
+
+#216 runs RQ3's tasks again on the engine of #204, #205 and #213, so that
+every Qwen2.5-1.5B result in the paper comes from one commit. The rules were
+fixed before any run (the owner's decisions, 2026-11-14 and 2026-11-27).
+
+- **Every condition is run again, screening included.** RQ3's summaries
+  pool the latest run of each sample and condition, from whatever commit
+  logged it. A condition that is not run again would therefore come from
+  the commit before. So the needle set, the anchor-fact set and RULER's
+  tasks are screened again at FP16. Each task is then run under every
+  condition it was run under before:
+  - the three score sources at 70% and 80%;
+  - ZipCache's source;
+  - eviction (B7);
+  - static INT8, INT4 and INT2.
+
+  After the runs, each summary's pooled entries are checked to be of one
+  code before any table is filled.
+- **Question-aware: the sources only**, as #150 ran it. Eviction and
+  ZipCache's source stay question-blind (the amendments of #160 and #210).
+- **The needles at 32K: the full set, not a subset.** On the faster engine
+  a 32K turn 1 takes about 20 s, where #156's took about 10 minutes. So the
+  full set of 50 is screened and run at 32256 tokens of haystack, replacing
+  #156's subset of ten. ZipCache's source needs a second FP16 cache for its
+  probed pass. It is tried on one sample first. If it does not fit on
+  6 GiB, the 32K rows go without it and the paper says so.
+- **Continuation fidelity and the anchor-fact dialogue stay at their own
+  lengths:** passages of 2048 tokens, and ten-turn dialogues. Neither has
+  a 32K form, and #216 does not make one.
+- **RULER is run again at 8K and 32K.** ZipCache's source is run at 8K, as
+  in #210; at 32K it is not run, as in #208.
+- **Llama-3.2-1B's runs (#209) are not run again.** Its rows keep
+  their commits, which the paper names.

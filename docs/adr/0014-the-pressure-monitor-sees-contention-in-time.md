@@ -551,22 +551,35 @@ before any run (the owner's decisions, 2026-11-14 and 2026-11-27).
   as a chat session's does, so its pages are allocated throughout the
   scenario and not in a few seconds of prefill. Decoding near 32K under
   pressure runs at about 21 tokens a second (#237's S6 runs, 2047 tokens in
-  96 s), so a run lasts about 12 minutes. That covers S1's grid, and about
-  as much of S2 to S4 as #191's runs met. A static FP16 engine that runs out
-  ends sooner.
+  96 s), and faster nearer 16K, so a run lasts 12 to 13 minutes. That covers
+  S1's grid, and about as much of S2 to S4 as #191's runs met. A static FP16
+  engine that runs out ends sooner.
 - **Five runs a cell**, not three, as docs_research asks of a systems
   experiment (N ≥ 5). 3/3 gives a Wilson interval of [44, 100]%, and 5/5
   gives [57, 100]%. S4's five runs replay r1 to r5, every with-engine
   recording, once each.
 - **S3, as fixed before the runs.** Seed by seed, the arrivals' level first
   exceeds the 1536 MiB that the base leaves at 503, 1874, 730, 1510 and 1790
-  s after the take, before the cache's own growth. In a 12-minute run, then,
-  seeds 0 and 2 are the ones expected to run a static FP16 engine out.
+  s after the take, before the cache's own growth. Seed 0 is expected to run
+  a static FP16 engine out. Seed 2's crossing falls near the end of a run,
+  so whether it counts depends on how fast that run decodes.
 - **Which runs a summary pools.** The matrix tool takes up only runs logged
   at its code and on its generation (`survival_matrix.logged`).
   `tools/summarise_survival.py --this-code` pools only the runs logged at
   the code of the summary (`survival_summary.at_code`). S5 and S6 are run
-  again at the same code, so their cells are that code's too, and the
-  summary does not mix in #108's, #191's or #237's runs.
+  again at the same code: S5 on its own generation, PREFILLED
+  (`survival_matrix.generation_of`), under all seven conditions, one run
+  each; S6 as #155 ran it. Their cells are that code's too, and a summary
+  with the flag does not mix in #108's, #191's or #237's runs. Without the
+  flag, a matrix cell pools the latest entry of each run index, whatever its
+  generation, as #191's summary did. #216's summary is therefore made with it.
+- **Rejected.** One option was repeating the generation from the take until
+  the schedule was played, as #211's llama.cpp runs did. Each repeat would
+  need the cache taken back to the take's position, and every such cut
+  frees the memory the scenario is pressing on, which a session that only
+  grows never does. Keeping the old generation and
+  reporting how little of each scenario it met was rejected too: S1 to S4
+  would measure about 12 s each. A run paced to #191's speed would be
+  artificial.
 - **Unchanged**: the scenarios, their bases, the headroom counted as an
   FP16 engine's, the conditions B1 to B6 and B8, and what a run logs.

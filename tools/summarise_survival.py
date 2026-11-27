@@ -70,11 +70,11 @@ def main(argv: list[str]) -> int:
     if not summary["entries"]:
         parser.error("the log has no survival run to summarise"
                      + (" at this code" if args.this_code else ""))
+    config = {"issue": args.issue}
+    if args.this_code:
+        config["this_code"] = True
     benchlog.append(survival_summary.SUMMARY_KIND, model=args.model, context_length=None,
-                    precision_tiers=None,
-                    config={"issue": args.issue, **({"this_code": True} if args.this_code
-                                                    else {})},
-                    results=summary, log=args.log)
+                    precision_tiers=None, config=config, results=summary, log=args.log)
 
     print("| Condition | " + " | ".join(survival_summary.TABLE_SCENARIOS) + " |")
     print("|---|" + "---|" * len(survival_summary.TABLE_SCENARIOS))
