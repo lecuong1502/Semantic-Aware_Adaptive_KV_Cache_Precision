@@ -531,3 +531,42 @@ granule (`ad920f4f…`). S6: every source completed and restored its whole cache
 to FP16, 9.0 to 9.8 s after the release (`pulse-release` `2635abe0…`,
 `f0f9d1a8…`, `c37c16f2…`). The paper's survival figure is drawn from the
 `survival-timeline` `c32e0517…`.
+
+---
+
+## Amendment (#216): the matrix's generation decodes the second half, five runs a cell
+
+#216 runs the survival matrix again on the engine of #204, #205 and #213, so
+that every result in the paper comes from one commit. On that engine the
+generation of #190, 32704 positions prefilled and 64 decoded, goes from the
+take at 16384 positions to its end in about 12 s, where #191's runs met 360 to
+1300 s of their scenarios: S1's grid alone is about 494 s. Run as it was, the
+matrix would measure almost nothing of S1 to S4. The rules below were fixed
+before any run (the owner's decisions, 2026-11-14 and 2026-11-27).
+
+- **The generation.** 16384 positions prefilled and 16384 tokens generated,
+  to the same 32767 positions as before (`survival_matrix.GENERATION`; #191's
+  is `PREFILLED`). The scenario still comes at 16384 positions, which is now
+  where the decoding begins. After that the cache grows a position a step,
+  as a chat session's does, so its pages are allocated throughout the
+  scenario and not in a few seconds of prefill. Decoding near 32K under
+  pressure runs at about 21 tokens a second (#237's S6 runs, 2047 tokens in
+  96 s), so a run lasts about 12 minutes. That covers S1's grid, and about
+  as much of S2 to S4 as #191's runs met. A static FP16 engine that runs out
+  ends sooner.
+- **Five runs a cell**, not three, as docs_research asks of a systems
+  experiment (N ≥ 5). 3/3 gives a Wilson interval of [44, 100]%, and 5/5
+  gives [57, 100]%. S4's five runs replay r1 to r5, every with-engine
+  recording, once each.
+- **S3, as fixed before the runs.** Seed by seed, the arrivals' level first
+  exceeds the 1536 MiB that the base leaves at 503, 1874, 730, 1510 and 1790
+  s after the take, before the cache's own growth. In a 12-minute run, then,
+  seeds 0 and 2 are the ones expected to run a static FP16 engine out.
+- **Which runs a summary pools.** The matrix tool takes up only runs logged
+  at its code and on its generation (`survival_matrix.logged`).
+  `tools/summarise_survival.py --this-code` pools only the runs logged at
+  the code of the summary (`survival_summary.at_code`). S5 and S6 are run
+  again at the same code, so their cells are that code's too, and the
+  summary does not mix in #108's, #191's or #237's runs.
+- **Unchanged**: the scenarios, their bases, the headroom counted as an
+  FP16 engine's, the conditions B1 to B6 and B8, and what a run logs.

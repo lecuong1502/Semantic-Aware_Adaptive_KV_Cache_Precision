@@ -241,6 +241,35 @@ def test_the_tool_logs_the_summary_naming_every_run_it_pooled(tmp_path, monkeypa
     assert entry["results"]["quality_source"] is None   # no continuation summary logged
 
 
+def test_only_the_runs_logged_at_one_code_are_pooled_when_asked():
+    """#216 runs every cell again on one commit: its summary pools those
+    runs only, not #191's or #108's, and reads every other entry as before."""
+    old, new = (experiment_run("static", False, sha) | {"git_commit": c}
+                for sha, c in (("old", "a"), ("new", "b")))
+    quality = {"kind": "continuation-summary", "model": MODEL, "git_commit": "a", "config": {}}
+    kept = summary.at_code([old, quality, new], lambda commit: commit == "b")
+    assert kept == [quality, new]
+    assert [e["sha256"] for e in summary.pool(kept, MODEL)[("B1", "S5")]] == ["new"]
+
+
+def test_the_tool_pools_this_code_s_runs_with_this_code(tmp_path, monkeypatch):
+    log = tmp_path / "benchmark.jsonl"
+    e = experiment_run("static", False, "s")
+    benchlog.append(e["kind"], model=MODEL, context_length=None, precision_tiers=None,
+                    config=e["config"], results=e["results"], log=log)
+    tool = load_tool("summarise_survival")
+    monkeypatch.setattr(tool.benchlog, "environment",
+                        lambda log: {"git_dirty": False, "git_commit": "0" * 40})
+    monkeypatch.setattr(tool.benchlog, "same_code_as", lambda commit, log: lambda c: False)
+    with pytest.raises(SystemExit):   # nothing logged at this code
+        tool.main(["--issue", "216", "--this-code", "--log", str(log)])
+    monkeypatch.setattr(tool.benchlog, "same_code_as", lambda commit, log: lambda c: True)
+    assert tool.main(["--issue", "216", "--this-code", "--log", str(log)]) == 0
+    entry = benchlog.read(log)[-1]
+    assert entry["config"] == {"issue": 216, "this_code": True}
+    assert entry["results"]["survival"]["S5"]["B1"]["runs"] == 1
+
+
 def test_the_tool_refuses_a_dirty_tree(tmp_path, monkeypatch):
     tool = load_tool("summarise_survival")
     monkeypatch.setattr(tool.benchlog, "environment", lambda log: {"git_dirty": True})

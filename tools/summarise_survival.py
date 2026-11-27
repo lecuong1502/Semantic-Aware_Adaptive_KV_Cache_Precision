@@ -2,11 +2,12 @@
 """Summarise the survival matrix for RQ2 (#191).
 
     .venv/bin/python tools/summarise_survival.py --issue 191
+    .venv/bin/python tools/summarise_survival.py --issue 216 --this-code
 
 Reads every "survival" and "pulse-release" entry of the benchmark log and
 pools them by cell, condition and scenario (microinfer.survival_summary):
-S1 to S4 the matrix's three runs a cell, S5 and S6 the survival
-experiment's one. Logs the summary as a "survival-summary" entry naming
+S1 to S4 the matrix's runs, three a cell in #191 and five in #216, S5 and
+S6 the survival experiment's one. Logs the summary as a "survival-summary" entry naming
 every run it pooled, and prints the survival table, each rate with its Wilson
 95% interval, and the reaction table, B6's stages by scenario, for the
 thesis.
@@ -20,6 +21,10 @@ holds its tier by construction (*); an adaptive one is not measured (-)
 until its runs log a timeline, #216's. A KL marked >= is a lower bound:
 some of the time was below the lowest bits measured, and its top-1,
 marked <=, an upper bound.
+
+With --this-code, only the runs logged at this code are pooled (#216, which
+runs every cell again on one commit): S5's and S6's first run then that
+code's, and a matrix cell its five.
 
 Refuses a dirty tree.
 """
@@ -48,19 +53,28 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--issue", type=int, required=True)
     parser.add_argument("--model", default=survival_summary.MODEL)
+    parser.add_argument("--this-code", action="store_true",
+                        help="pool only the runs logged at this code (#216)")
     parser.add_argument("--log", type=Path, default=benchlog.DEFAULT_LOG)
     args = parser.parse_args(argv)
-    if benchlog.environment(args.log)["git_dirty"]:
+    environment = benchlog.environment(args.log)
+    if environment["git_dirty"]:
         parser.error("tracked files have uncommitted changes; commit first, so that the "
                      "entry names the code that produced it")
     benchlog.verify(args.log)  # the hashes the summary names are of the entries as appended
-    summary = survival_summary.summarise(benchlog.read(args.log), args.model,
-                                         tier_bits=tier_bits(args.model))
+    entries = benchlog.read(args.log)
+    if args.this_code:
+        entries = survival_summary.at_code(
+            entries, benchlog.same_code_as(environment["git_commit"], args.log))
+    summary = survival_summary.summarise(entries, args.model, tier_bits=tier_bits(args.model))
     if not summary["entries"]:
-        parser.error("the log has no survival run to summarise")
+        parser.error("the log has no survival run to summarise"
+                     + (" at this code" if args.this_code else ""))
     benchlog.append(survival_summary.SUMMARY_KIND, model=args.model, context_length=None,
-                    precision_tiers=None, config={"issue": args.issue}, results=summary,
-                    log=args.log)
+                    precision_tiers=None,
+                    config={"issue": args.issue, **({"this_code": True} if args.this_code
+                                                    else {})},
+                    results=summary, log=args.log)
 
     print("| Condition | " + " | ".join(survival_summary.TABLE_SCENARIOS) + " |")
     print("|---|" + "---|" * len(survival_summary.TABLE_SCENARIOS))

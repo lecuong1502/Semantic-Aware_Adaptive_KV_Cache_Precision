@@ -45,15 +45,20 @@ from microinfer import Engine, benchlog, rq3, rq3_summary, ruler, ruler_summary 
 EXPERIMENT = "question-blind"
 FP16 = rq3.condition("fp16")
 PER_TASK = 50
-#: The estimate's parts, in seconds, on the RTX 4050 after #204 and #205:
-#: a turn 1, its prefill and summary, and what a condition adds to it, its
-#: plan and answer. 32K's prefill is the prefill-step-cost entries' 200 s.
-TURN_1_S = {"8K": 12.0, "32K": 205.0}
+#: The estimate's parts, in seconds, on the RTX 4050 after #213: a turn 1,
+#: its prefill and summary, and what a condition adds to it, its plan and
+#: answer, as #204 and #205 left it. The prefill is the sum of its chunks of
+#: 512, each timed as a line through #214's prefill-chunk-cost entry
+#: (50191ec4: 0.19, 0.27 and 0.40 s at 8K, 16K and 30K), 2.6 s to 8K and
+#: 17 s to 32K, and the summary's 64 tokens at decode's speed there, with a
+#: second for the rest.
+TURN_1_S = {"8K": 5.0, "32K": 21.0}
 CLOSING_S = {"8K": 4.0, "32K": 10.0}
 #: A sample's probed pass, once for its zipcache conditions (#210): 8K's as
-#: timed, unlogged, on Qwen2.5-1.5B, 32K's that times the square of the
-#: lengths' ratio.
-PROBE_S = {"8K": 43.0, "32K": 690.0}
+#: timed, unlogged, on Qwen2.5-1.5B before #213, which its probes, fed a
+#: position at a time, leave about as it was; 32K's its 3226 probes and the
+#: spans between them, about 6450 steps at about 30 ms.
+PROBE_S = {"8K": 43.0, "32K": 200.0}
 
 
 def hours(runs: dict[str, list[str]], length: str) -> float:
