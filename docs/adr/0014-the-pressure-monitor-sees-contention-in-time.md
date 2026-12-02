@@ -583,3 +583,58 @@ before any run (the owner's decisions, 2026-11-14 and 2026-11-27).
   artificial.
 - **Unchanged**: the scenarios, their bases, the headroom counted as an
   FP16 engine's, the conditions B1 to B6 and B8, and what a run logs.
+
+### As measured (#216)
+
+The 140 matrix runs and S5's seven were logged at one code, the commit
+3189e0f and the log-only commits after it, with no tracked file changed.
+`tools/summarise_survival.py --this-code` pooled them with #216's S6 runs
+into "survival-summary" `382d3eb2`, whose every named entry was checked to
+be of that code. Runs that completed every token:
+
+| Condition | S1 | S2 | S3 | S4 | S5 | S6 |
+|---|---|---|---|---|---|---|
+| B1, static FP16 | 0/5 | 5/5 | 3/5 | 5/5 | 0/1 | - |
+| B2, static INT4 | 5/5 | 5/5 | 4/5 | 5/5 | 1/1 | - |
+| B3, static INT2 | 5/5 | 5/5 | 5/5 | 5/5 | 1/1 | - |
+| B4, adaptive, uniform | 5/5 | 5/5 | 5/5 | 5/5 | 1/1 | 1/1 |
+| B5, adaptive, random | 5/5 | 5/5 | 4/5 | 5/5 | 1/1 | 1/1 |
+| B6, adaptive, semantic | 5/5 | 5/5 | 4/5 | 5/5 | 1/1 | 1/1 |
+| B8, static INT8 | 5/5 | 5/5 | 4/5 | 5/5 | 1/1 | - |
+
+- **S1** ran B1 out of memory in every run, at 25792 to 27552 positions.
+  The other conditions completed it.
+- **S3's seed 0** rose 1886 MiB above its base, against the 1536 MiB the
+  base left, as expected. It ran B1, B2 and B8 out of memory, at 28224,
+  30111 and 30271 positions. Every adaptive engine was pressed to its
+  floor, 2.68 effective bits, and was refused 64 to 70 MiB. From there B4
+  completed, and B5 and B6 were exhausted at 32735 positions, 32 tokens
+  short. B3 completed it. This is #191's pattern again, except that B3
+  now completes and B8, which #206 ran on a faster build, does not.
+- **S3's seed 2** ended B1 alone, at 30912 positions. Its crossing fell
+  inside the static runs this time.
+- **Bits over time.** Over S1 to S4 the adaptive engines held 12.55
+  (B4), 12.45 (B5) and 12.34 (B6) effective bits, and were at FP16 61%,
+  58% and 57% of the time. Their continuation KL, by #207's rule from
+  "continuation-summary" `f833a377`, was 0.036 for each. B8 holds 8.63
+  bits at KL 2e-5, and B2 4.63 bits at 0.0054.
+- **Detection.** Over the 147 runs no detectable RED episode was missed
+  and no RED was false. S1's 52 misses were all shorter than K polls.
+- **The wait for a step** was 29 to 39 ms at the median by scenario, at
+  most 219 ms.
+- **The adaptive engines decoded more slowly than the static ones.** A run
+  went 750 to 1500 s from the take to its end, against 550 to 640 s for a
+  static engine that completed. Even while no page was below FP16 a
+  token took 40 to 90 ms at the median, run by run, against B1's 32 to
+  35 ms. The slowdown varied between runs of the same cell, from about 1.2
+  to 2.5 times, and was not measured by #214, whose runs had no simulator
+  and no replay beside them. Its cause is not known. The consequence is
+  exposure: an adaptive engine met more of each schedule, up to 1972 MiB
+  of S3's seed 0 against 1886.
+- **S6**, one run a source from #155's pulse: every source restored the
+  whole cache to FP16 9.4 (semantic), 8.9 (uniform) and 9.7 s (random)
+  after the release (`9367439a`, `a19bcd68`, `f2a3c4a0`). The survival
+  timeline of the paper's figure is `1bd7a5ec`: semantic's S6 run and
+  B1's S5 run, `d99e0337`.
+
+Five runs a cell still do not separate B4 to B6.
