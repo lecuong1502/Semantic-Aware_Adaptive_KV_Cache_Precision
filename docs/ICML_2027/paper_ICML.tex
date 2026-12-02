@@ -589,7 +589,10 @@ static FP16 engine failed S1, in all five runs. The static INT8, INT4 and INT2
 engines survive it by holding a half, a quarter or an eighth of the bytes from
 the first token; the adaptive ones by downgrading when the pulses came and
 restoring FP16 after them, so that over S1--S4 they held 12.3--12.5 effective
-bits, at FP16 57--61\% of the time. S3's first draw rose 1886\,MiB above its
+bits, at FP16 57--61\% of the time; by the rule fixed for it beforehand, the
+session's continuation KL was 0.036, above static INT4's 0.0054, for the time
+spent near INT2 under pressure (Appendix~\ref{app:survival},
+Table~\ref{tab:held}). S3's first draw rose 1886\,MiB above its
 base, 350\,MiB more than the base left: it ran the static FP16, INT8 and INT4
 engines out of memory, and pressed every adaptive engine to its floor of
 2.68 bits, from which the uniform source completed and the random and semantic
@@ -1036,7 +1039,37 @@ Table~\ref{tab:prefill} the time from a pressure event during prefill to its pla
 under three rules for sizing chunks (Section~\ref{sec:survival}). They were run
 on the survival matrix's engine code, at an earlier commit; the matrix's own
 S5 runs agree, the static FP16 engine running out at 22{,}016 positions and the
-adaptive one completing from every source.
+adaptive one completing from every source. Table~\ref{tab:held} gives what
+each session of the matrix held over time and, by a rule fixed before any
+adaptive figure was computed, its quality: continuation fidelity linear in the
+bits between FP16, the source's 70\% and 80\% plans and static INT2.
+
+\begin{table}[!ht]
+\caption{What a session's cache held in the survival matrix: effective bits
+averaged over time, S1--S4 pooled over five runs a cell, the share of that time
+with no page below FP16, and session quality as continuation KL and top-1
+agreement (\%) (\texttt{survival-summary} \texttt{382d3eb2}, quality from
+\texttt{continuation-summary} \texttt{f833a377}). A static engine holds its
+tier by construction.}
+\label{tab:held}
+\centering
+\small
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{lrrrr}
+\toprule
+Condition & Bits & At FP16 & KL & Top-1 \\
+\midrule
+Static FP16 & 16.00 & 100\% & 0 & 100 \\
+Static INT8 & 8.63 & 0\% & $2 \times 10^{-5}$ & 99.8 \\
+Static INT4 & 4.63 & 0\% & 0.0054 & 96.7 \\
+Static INT2 & 2.63 & 0\% & 0.19 & 80.8 \\
+Adaptive, uniform & 12.55 & 61\% & 0.036 & 96.2 \\
+Adaptive, random & 12.45 & 58\% & 0.036 & 96.1 \\
+Adaptive, semantic & 12.34 & 57\% & 0.036 & 96.2 \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
 
 \begin{table}[!ht]
 \caption{The survival experiment at 32K positions (\texttt{survival} entries
