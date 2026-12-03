@@ -29,6 +29,10 @@ namespace microinfer
 
   constexpr int kPageTokens = MICROINFER_PAGE_TOKENS;
 
+  // Where tiers_into places an offloaded page (#217): one past an evicted
+  // page's kTierCount.
+  constexpr int kOffloadedPlace = kTierCount + 1;
+
   // The page_index of a layer's two open pages at a quantised tier: never a
   // position's page, so they cannot collide with one.
   constexpr std::array<int, 2> kOpenPages{-1, -2};
@@ -250,9 +254,31 @@ namespace microinfer
     // masked. A masked page still moves.
     void mask(int layer, int page);
 
-    // Whether the page has been evicted, or masked.
+    // Releases page `page` of `layer`, a sealed page of positions, from the
+    // device (#217), as ArkVale or FlexGen keep a page off it: the page is
+    // freed, its tier's tail moving into its slot (ADR-0007), so that its
+    // memory returns to the driver, and from then on attention reads its
+    // FP16 bytes where they lie, in pinned host memory mapped into the
+    // device's address space, over PCIe. Those are its shadow (#94), copied
+    // there now if a downgrade has not copied them already: the page's own
+    // bytes at FP16, and below it the bytes it had before its first
+    // downgrade. Nothing is lost: attention over the page is, to the bit,
+    // attention over it on the device at FP16. Nothing brings it back
+    // either: it never moves again. A page born at a quantised tier has no
+    // FP16 bytes, and is refused. Needs a cache that seals, and no
+    // diagnostic Halves.
+    void offload(int layer, int page);
+    // Offloads every page of `keys` as offload() would, one by one, but
+    // with the pinned host memory for the shadows they lack reserved at
+    // once (#205's reserve), not one allocation for each kAllocationBytes.
+    // Refused before anything changes: a page named twice, or one that
+    // offload() would refuse.
+    void offload_pages(const std::vector<PageKey> &keys);
+
+    // Whether the page has been evicted, masked, or offloaded.
     bool evicted(PageKey key) const { return evicted_.count(key) != 0; }
     bool masked(PageKey key) const { return masked_.count(key) != 0; }
+    bool offloaded(PageKey key) const { return offloaded_.count(key) != 0; }
 
     // What a downgrade or an upgrade took (#97): the page, its tiers and
     // its bytes at each, and the wall time of the whole move, from once the
@@ -285,14 +311,16 @@ namespace microinfer
     Tier page_tier(PageKey key) const;
 
     // Every page of positions' tier, (layers, pages_per_layer) row-major
-    // into `out`: page_tier's, or kTierCount for an evicted page (#160).
+    // into `out`: page_tier's, kTierCount for an evicted page (#160), or
+    // kOffloadedPlace for an offloaded one (#217).
     // Read from each tier's pages and the evicted set in one pass, not from
     // the page table page by page, whose lookups took 3.5 ms at 30K
     // positions, a third of a plan's budget, for every batch (#237).
     // PageNotFound, as page_tier, for a page held nowhere.
     void tiers_into(std::int8_t *out) const;
     // Whether each page of positions holds an FP16 shadow, as
-    // shadows().contains, an evicted page's left unread, into `out` alike.
+    // shadows().contains, an evicted or offloaded page's left unread, into
+    // `out` alike: no upgrade restores either (#160, #217).
     void shadowed_into(bool *out) const;
 
     int page_tokens() const { return page_tokens_; }
@@ -329,9 +357,9 @@ namespace microinfer
     // store() at a quantised tier, span by span (ADR-0011).
     void store_sealed(int layer, const __half *keys, const __half *values,
                       int start, int n);
-    // The key of a sealed page of positions that is not evicted, for
-    // `verb`, or why not: require_movable's, and refused for a page
-    // already evicted.
+    // The key of a sealed page of positions that is not evicted or
+    // offloaded, for `verb`, or why not: require_movable's, and refused for
+    // a page already evicted or offloaded.
     PageKey require_held(int layer, int page, const char *verb) const;
     // Seals the page of positions `span` from rows (page_tokens, kv_width) of
     // keys and of values, into its place at its own tier.
@@ -408,6 +436,8 @@ namespace microinfer
     // The pages no query reads (#160): freed, or kept as the reference.
     std::set<PageKey> evicted_;
     std::set<PageKey> masked_;
+    // The pages read from their shadows in host memory (#217).
+    std::set<PageKey> offloaded_;
     std::optional<MoveRecord> last_move_;
     std::optional<BatchRecord> last_batch_;
     // For a diagnostic Halves only: a quantised page and its dequantised

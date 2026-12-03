@@ -7,6 +7,8 @@
     .venv/bin/python tools/throughput.py --monitor --lengths 512 --repeat 10
     .venv/bin/python tools/throughput.py --monitor --scorer --lengths 512 --repeat 10
     .venv/bin/python tools/throughput.py --monitor --scorer --score-every 1 ...
+    .venv/bin/python tools/throughput.py --model qwen2.5-1.5b-instruct --lengths 8192 32768 \
+        --conditions no-plan semantic-70 semantic-80 offload-70 offload-80 --repeat 5
 
 They are two different regimes, so they are two entries per length:
 - **Prefill** runs many positions through each projection at once and is
@@ -42,6 +44,21 @@ see, so the entry carries that read's own cost, timed apart.
 the scorer on, every R-th decode step, --score-every (the engine's default
 unless given), writes each page's attention mass and folds it into the
 scores on the device. It logs "monitor-scorer-overhead" entries.
+
+--conditions measures decode after a controlled plan instead (#217): for
+each length, a prompt prefilled and SCORED_STEPS tokens decoded on an
+adaptive, scoring engine, so that the scorer has scored its pages, and a
+snapshot taken; then, for each RQ3 condition named (rq3.condition), --repeat
+runs, each from the snapshot, the condition's plan applied, downgrades,
+eviction or offload, and DECODE_STEPS tokens decoded after it, timed step by
+step as decode is. One "decode-throughput" entry a length and condition,
+with the plan, the tiers' shares, offloaded pages among them, and the GPU's
+PCIe link, which an offloaded page is read across: what offload's
+exactness costs in time, against what a downgrade costs in quality. Every
+condition decodes with the scorer on, after SCORED_STEPS tokens, so its
+rates are compared with each other, within one run of --conditions, and
+not with plain decode's, whose cache does not adapt and whose context is
+SCORED_STEPS shorter.
 """
 
 from __future__ import annotations
@@ -50,6 +67,7 @@ import argparse
 import statistics
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -57,7 +75,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
 
-from microinfer import Engine, _microinfer, benchlog, monitor  # noqa: E402
+from microinfer import Engine, _microinfer, benchlog, monitor, nvml, rq3  # noqa: E402
 from microinfer.engine import DECODING  # noqa: E402
 from microinfer.contention import percentiles, spread  # noqa: E402
 
@@ -65,6 +83,9 @@ SEED = 15
 DECODE_STEPS = 32
 #: How many times the monitor's own/others split is read to time one.
 SPLIT_READS = 50
+#: The tokens decoded before a controlled plan, so that the scorer, every
+#: Engine.DEFAULT_SCORE_EVERY steps, has scored the pages (#217).
+SCORED_STEPS = 16
 
 
 def timed(fn, repeat: int, warmup: int) -> float:
@@ -144,6 +165,72 @@ def decode_rate(engine: Engine, prompt: np.ndarray,
     report = None if token_s is None else step_clock(token_s)
     decoding = seconds(with_steps(engine, prompt, report)) - seconds(first_token(engine, prompt))
     return DECODE_STEPS / max(decoding, 1e-9)
+
+
+def plan_condition(name: str) -> rq3.Condition:
+    """The RQ3 condition `name`, if a run can start from a snapshot of an
+    adaptive, scoring cache and plan from what it holds: the cache with
+    nothing moved, a runtime source's plan, an eviction or an offload."""
+    cond = rq3.condition(name)
+    if not rq3.shares_turn_1(cond) or cond.source == "zipcache":
+        raise ValueError(f"{name} does not plan from a snapshot of an adaptive, scoring cache")
+    return cond
+
+
+def scored_snapshot(engine: Engine, prompt: np.ndarray):
+    """A snapshot of a cache holding `prompt` and SCORED_STEPS tokens
+    decoded after it, at FP16, scored."""
+    with rq3.set_for(engine, rq3.NO_PLAN), engine.conversation(for_snapshot=True) as chat:
+        chat.turn(prompt, SCORED_STEPS, stop_at_eos=False)
+        return chat.snapshot()
+
+
+def after_plan(engine: Engine, snapshot, cond: rq3.Condition, repeat: int,
+               warmup: int) -> dict:
+    """`repeat` runs, after `warmup` untimed ones, each from `snapshot`,
+    `cond`'s plan applied and DECODE_STEPS tokens decoded after it, each
+    step timed from the token before's report: each run's rate, the median
+    run's, the last run's plan, its effective bits and its tiers' shares
+    over every page of positions."""
+    rates, steps_timed = [], []
+    for i in range(warmup + repeat):
+        token_s: list[float] = []
+        with rq3.set_for(engine, cond), engine.conversation(start=snapshot) as chat:
+            planned = rq3.plan_at(chat, cond, seed=0)
+            chat.turn(np.empty(0, dtype=np.int32), DECODE_STEPS + 1, stop_at_eos=False,
+                      report=step_clock(token_s))
+        if i >= warmup:
+            rates.append(len(token_s) / sum(token_s))
+            steps_timed.append(len(token_s))
+    return {"prompt_tokens": snapshot.length, "steps": DECODE_STEPS, "steps_timed": steps_timed,
+            "tokens_per_second": statistics.median(rates), "runs_tokens_per_second": rates,
+            "plan": rq3.plan_summary(planned.record), "effective_bits": planned.bits,
+            "tier_shares": rq3.tier_shares(planned.tiers)}
+
+
+def log_after_plans(engine: Engine, ids: np.ndarray, args, method: dict) -> None:
+    """For one prompt, each of --conditions' decode after its plan, logged."""
+    window = engine.config.context_window - SCORED_STEPS - DECODE_STEPS
+    prompt = ids[:min(len(ids), window)]
+    snapshot = scored_snapshot(engine, prompt)
+    link = nvml.pcie_link()
+    for name in args.conditions:
+        cond = plan_condition(name)
+        decode = after_plan(engine, snapshot, cond, args.repeat, args.warmup)
+        print(f"decode  after {len(prompt):6}, {name:12}: "
+              f"{decode['tokens_per_second']:7.1f} tok/s, runs "
+              + " ".join(f"{r:.1f}" for r in decode["runs_tokens_per_second"]), flush=True)
+        benchlog.append("decode-throughput", model=args.model,
+                        # What the cache holds after: the snapshot's
+                        # positions, its last chosen token, and the steps.
+                        context_length=snapshot.length + 1 + DECODE_STEPS,
+                        precision_tiers=decode["tier_shares"],
+                        config={**method, "steps": DECODE_STEPS, "scored_steps": SCORED_STEPS,
+                                "condition": asdict(cond), "issue": args.issue,
+                                "pcie_link": link,
+                                "timed": "each step from the token before's report, the "
+                                         "first step left out; the median run"},
+                        results=decode, log=args.log)
 
 
 def monitor_overhead(engine: Engine, prompt: np.ndarray, repeat: int, warmup: int,
@@ -252,8 +339,22 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--score-every", type=int, default=None,
                         help="with --scorer, score every this many decode steps; the "
                              "engine's default otherwise")
+    parser.add_argument("--conditions", nargs="+", default=None, metavar="CONDITION",
+                        help="decode after each RQ3 condition's plan instead (#217): "
+                             "no-plan, a runtime source's level, evict-* or offload-*")
+    parser.add_argument("--issue", type=int, default=None,
+                        help="with --conditions, the ticket the runs are made for")
     parser.add_argument("--log", type=Path, default=benchlog.DEFAULT_LOG)
     args = parser.parse_args(argv)
+    if args.conditions is not None:
+        if args.monitor or args.prefill_only or args.kv_tier != "FP16":
+            parser.error("--conditions runs an adaptive cache at FP16, and decodes; drop "
+                         "--monitor, --prefill-only and --kv-tier")
+        try:
+            for name in args.conditions:
+                plan_condition(name)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.monitor and args.repeat < 2:
         parser.error("--monitor compares spreads, and needs --repeat 2 or more")
     if args.scorer and not args.monitor:
@@ -275,6 +376,9 @@ def main(argv: list[str]) -> int:
 
         if args.monitor:
             log_monitor_overhead(engine, ids, args, method, tiers)
+            continue
+        if args.conditions is not None:
+            log_after_plans(engine, ids, args, method)
             continue
 
         # Prefill, and the one greedy choice after it: no logits for every

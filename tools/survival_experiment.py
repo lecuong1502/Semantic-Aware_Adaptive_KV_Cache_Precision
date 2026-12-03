@@ -64,6 +64,17 @@ detection scored against the trace, as RQ2 scored it; a static engine's
 headroom below FP16 is counted as an FP16 engine's, so that every condition
 faces the same bytes taken. tools/survival_matrix.py runs the matrix.
 
+With `--response offload` (#217), an adaptive engine from semantic scores
+offloads, for each plan's bytes, the pages the plan would downgrade most to
+pinned host memory instead (Engine.kv_response), and reads them there at
+FP16 to the end: B10, run against S5. Nothing is lost, and each step after
+reads the offloaded pages across PCIe; its plans are logged as the
+downgrades' are, and its timeline with them. No upgrade brings a page back,
+so it takes no --pulse:
+
+    .venv/bin/python tools/survival_experiment.py adaptive --response offload \
+        --out data/survival/offload-s5.csv.gz --issue 217
+
 Close every application first: what the desktop takes or gives back during
 a run moves the shortfall. A 32K run takes tens of minutes. Refuses a dirty
 tree, and an --out that exists.
@@ -109,6 +120,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--pulse", type=float, default=None, metavar="SECONDS",
                         help="give the memory back this long after it was taken (#155); "
                              "adaptive only")
+    parser.add_argument("--response", choices=Engine.KV_RESPONSES, default="downgrade",
+                        help="what an adaptive engine does with a plan's pages: downgrade "
+                             "them, or offload them to host memory (#217), B10")
     parser.add_argument("--kv-tier", choices=("FP16", "INT8", "INT4", "INT2"), default="FP16",
                         help="a static engine's cache tier: B1, B8, B2 or B3 (#190, #206)")
     parser.add_argument("--scenario", choices=matrix.EVERY_SCENARIO, default="S5",
@@ -129,11 +143,17 @@ def main(argv: list[str]) -> int:
         parser.error("a pulse is released for the upgrades of an adaptive engine")
     if adaptive and args.kv_tier != "FP16":
         parser.error("an adaptive engine's cache starts at FP16")
+    offloads = args.response == "offload"
+    if offloads and (not adaptive or args.pulse is not None or args.scenario != "S5"
+                     or args.score_source != "semantic"):
+        parser.error("offload is B10: an adaptive engine from semantic scores, against S5, "
+                     "with no pulse, since no page it offloads comes back")
     scheduled = args.scenario in matrix.SCHEDULED
     if scheduled and (args.shortfall is not None or args.pulse is not None):
         parser.error(f"{args.scenario} plays its own schedule: --shortfall and --pulse are S5's")
     shortfall = None if scheduled else 256.0 if args.shortfall is None else args.shortfall
-    condition = matrix.condition_of(args.kv_tier, adaptive, args.score_source)
+    condition = (matrix.OFFLOADING if offloads
+                 else matrix.condition_of(args.kv_tier, adaptive, args.score_source))
     if benchlog.environment(args.log)["git_dirty"]:
         parser.error("tracked files have uncommitted changes; commit first, so that the "
                      "entry names the code that produced it")
@@ -159,7 +179,8 @@ def main(argv: list[str]) -> int:
     chunk_seconds = ({} if args.pressure_chunk_seconds is None
                      else {"pressure_chunk_seconds": args.pressure_chunk_seconds})
     engine = Engine(REPO / "models" / args.model, kv_tier=args.kv_tier, kv_adaptive=adaptive,
-                    kv_score_source=args.score_source, **chunk_seconds)
+                    kv_score_source=args.score_source, kv_response=args.response,
+                    **chunk_seconds)
     engine.load_weights()
     prompt = np.random.default_rng(SEED).integers(
         1000, engine.config.vocab_size - 1000, args.prompt_positions).astype(np.int32)
@@ -178,6 +199,7 @@ def main(argv: list[str]) -> int:
     config = {"issue": args.issue, "engine": args.engine, "condition": condition,
               "kv_tier": args.kv_tier, "scenario": args.scenario, "run": args.run,
               "score_source": args.score_source if adaptive else None,
+              "response": args.response if adaptive else None,
               "prompt_positions": args.prompt_positions, "new_tokens": args.new_tokens,
               "prompt_seed": SEED, "prefill_chunk": engine.prefill_chunk,
               "contention_at": args.contention_at, "shortfall_mib": shortfall,

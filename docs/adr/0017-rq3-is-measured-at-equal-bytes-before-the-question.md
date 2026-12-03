@@ -717,3 +717,97 @@ only. `56ede328` adds ZipCache's and the static ones, and is the one cited.
   - Llama-3.2-1B (#209).
 
   Their results keep the commits they were logged at.
+
+## Amendment (#217): offload at the same bytes, the lossless alternative
+
+Offload is run as a condition that does not hold the closing question, at
+both levels, against the semantic source there and against the cache with
+nothing moved. It answers the question a systems reviewer asks first. The
+engine already keeps every downgraded page's FP16 bytes in pinned host
+memory. Why quantise a page at all, rather than free it on the device and
+read it from there? ArkVale, ShadowKV and InfiniGen keep pages in host
+memory and fetch them back; FlexGen places them there statically.
+
+- **Which pages.** Eviction's (#160), for the same bytes: the pages the
+  semantic source's plan would downgrade most, until the bytes they held
+  meet the plan's target. An offloaded page gives back all its device
+  bytes, as an evicted one does, so the two take the same pages.
+- **Where the bytes are read.** Its shadow, mapped into the device's
+  address space. A page with no shadow yet has one taken first, its own
+  FP16 bytes. A page downgraded before has the bytes it had at FP16. The
+  page table's entry points at the shadow, at FP16, and the attention
+  kernels read it there across PCIe, zero-copy, as they read a page on
+  the device. No kernel was added: the decode kernel of #204 and the
+  prefill kernel of #213 address a page through the table, and a mapped
+  host address is an address. This is within ADR-0001's boundary.
+  - Fetching each page into a device buffer every step was the other
+    option. It moves the same bytes, adds a copy, and needs device memory
+    for what it fetches, which is the memory the offload gave back.
+- **Nothing comes back.** An offloaded page never moves again: no
+  downgrade, no upgrade, no recall. ArkVale's recall of the pages a query
+  needs is a sparse read, which gives up exactness again. The condition
+  measures the dense, exact end of the family: every token reads every
+  offloaded page.
+- **How it is checked.** Attention over a cache with pages offloaded is,
+  to the bit, attention over the same pages on the device at FP16, which
+  is ADR-0006's gate with nothing to spare. This holds:
+  - in prefill and in a decode step, and in a split decode launch;
+  - for the per-page mass;
+  - for a page downgraded before it was offloaded.
+
+  Its memory returns to the driver to a granule, as eviction's does. Its
+  logits after an offload at 80% equal those with nothing moved, to the
+  bit (`tests/test_offload.py`).
+- **What it costs.** Time, not quality. Each decode step reads the
+  offloaded bytes across the link. On the RTX 4050's PCIe 4.0 x8, 80% of a
+  32K cache of Qwen2.5-1.5B is about 700 MiB a token. A prefill chunk
+  reads them once for each of its query tiles and heads. Decode after each
+  condition's plan is timed at 8K and 32K (`tools/throughput.py
+  --conditions`), with the link the GPU reports.
+- **Its bits.** The effective bits a run logs are of what the device
+  holds: an offloaded page holds none, as an evicted page holds none. Its
+  quality is FP16's: its answers are to equal, token for token, those of
+  the cache with nothing moved (`rq3.NO_PLAN`), which the summary counts.
+- **Where it is run.** The screened needle set at 8K and the 32K set of
+  #216, question-blind. Nothing moved, the semantic source at both levels
+  and offload at both are run beside each other at one code
+  (`tools/rq3.py --offloads`, `tools/summarise_rq3.py --offloads`).
+
+### As measured (#217)
+
+Every run was logged at one code, the commit b879058 and the log-only
+commits after it. Both summaries pool one commit each, checked before a
+table was filled.
+
+| Summary | Entry |
+|---|---|
+| Needles 8K, nothing moved, semantic and offload | `rq3-offload-summary` `71da5323` |
+| Needles 32K, the same | `rq3-offload-summary` `38118f78` |
+| Decode after each plan, 8K and 32K | `decode-throughput` `d787b146` to `ca236510` |
+
+- **Quality.** Offload answered all 50 needles at 70% and 80%, at 8K and
+  at 32K, and every one of its 200 answers was the cache's with nothing
+  moved, token for token. The semantic source, run beside it, answered 50
+  and 48 at 8K and 50 and 50 at 32K, as at #216. At 8K and 80% the two
+  samples semantic missed were offload's alone (McNemar's p = 0.5). The
+  bits held on the device were the semantic source's to the second
+  decimal: 4.98 and 3.40 at 8K, 4.84 and 3.25 at 32K. No plan fell short.
+- **Speed.** Decode after the plan, the median of five runs of 31 timed
+  steps, the link at PCIe 4.0 x8 (tokens/s):
+
+  | Condition | 8K, 70% / 80% | 32K, 70% / 80% |
+  |---|---|---|
+  | Nothing moved | 40.7 | 23.5 |
+  | Semantic, downgrading | 39.4 / 39.8 | 22.7 / 23.2 |
+  | Offload | 25.7 / 23.0 | 9.9 / 9.0 |
+
+  Downgrading cost 1.5–4%. Offload cost 37% and 43% at 8K, 58% and 62% at
+  32K. Each step read 154, 176, 624 and 713 MiB across the link. The
+  time each token added puts the link at 10–11 GB/s, about two thirds of
+  PCIe 4.0 x8's 15.8 GB/s.
+- **Where each wins.** Offload's cost grows with the bytes offloaded, so
+  with the context. A downgrade's does not. Offload wins where an answer
+  rests on pages a downgrade would damage and little is left to decode.
+  Downgrading wins where much is left to decode, at a loss the graded
+  measures put at a KL of 0.028 at 80%. Host memory does not choose
+  between them, since both keep every moved page's shadow there.

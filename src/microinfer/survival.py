@@ -57,7 +57,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from . import _microinfer, evaluation, nvml, recorder, replay
+from . import _microinfer, controller, evaluation, nvml, recorder, replay
 from .config import ModelConfig
 from .contention import spread
 from .engine import COMPLETE, Ending, Engine, PlanRecord, PressureRecord, paged_cache_bytes
@@ -135,8 +135,10 @@ def summarise(plans: Sequence[PlanRecord], *, ending: Ending | None = None,
     agreed = [r["seen_within_granule"] for r in rows]
     totals = {"plans": len(rows),
               "emergency_plans": sum(r["emergency"] is not None for r in rows),
-              "downgrades_applied": sum(r["applied"] for r in rows if not r["upgrades"]),
+              "downgrades_applied": sum(r["applied"] for r in rows
+                                        if not r["upgrades"] and not r["offloads"]),
               "upgrades_applied": sum(r["applied"] for r in rows if r["upgrades"]),
+              "offloads_applied": sum(r["applied"] for r in rows if r["offloads"]),
               "returned_mib": sum(r["returned_mib"] for r in rows),
               "seen_mib": None if None in seen else sum(seen),
               "every_plan_seen_within_granule": None if not rows or None in agreed
@@ -162,8 +164,14 @@ def _plan(record: PlanRecord, granule: int) -> dict:
     on_event = (record.pressure is not None and batches and not record.persisting
                 and record.emergency is None)
     plan = record.plan
-    return {"level": plan.level.value, "emergency": record.emergency,
+    # An engine that offloads (#217) records the pages it offloaded, which
+    # are not a plan at a level, but at its event's.
+    offloads = isinstance(plan, controller.EvictionPlan)
+    level = (record.pressure.event.level if offloads and record.pressure is not None
+             else getattr(plan, "level", None))
+    return {"level": None if level is None else level.value, "emergency": record.emergency,
             "persisting": record.persisting, "upgrades": record.upgrades,
+            "offloads": offloads,
             "ended": record.ended, "headroom_mib": record.headroom_bytes / MIB,
             "target_mib": getattr(plan, "target_bytes", 0) / MIB,
             "short": getattr(plan, "short", False), "moves": len(plan),
@@ -234,19 +242,20 @@ class Step(NamedTuple):
     """What a generation's cache held at a step, when it reported one: the
     time, on time.monotonic(), the state and position reported, and the
     cache's effective bits and (layer, page)s below FP16 (Engine.held_bits),
-    None before it holds a full page."""
+    None before it holds a full page, and those offloaded (#217)."""
 
     t: float
     state: str
     position: int
     effective_bits: float | None
     pages_below_fp16: int | None
+    pages_offloaded: int | None = None
 
 
 def sample(engine: Engine, state: str, position: int) -> Step:
     bits = engine.held_bits() or {}
     return Step(time.monotonic(), state, position, bits.get("effective_bits"),
-                bits.get("pages_below_fp16"))
+                bits.get("pages_below_fp16"), bits.get("pages_offloaded"))
 
 
 def run(engine: Engine, prompt: np.ndarray, new_tokens: int, *, contention_at: int,

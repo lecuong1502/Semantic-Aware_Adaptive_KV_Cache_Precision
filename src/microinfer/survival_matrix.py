@@ -84,6 +84,10 @@ CONDITIONS = {
     # RQ3's eviction, which holds no session to survive.
     "B8": Condition("INT8", False, None),
 }
+#: The adaptive engine from semantic scores that offloads the pages its
+#: plans choose to host memory instead of downgrading them (#217): run
+#: against S5 alone, a condition of no cell of the matrix.
+OFFLOADING = "B10"
 #: The runs of each cell of the matrix: three in #191, five in #216, as
 #: docs_research asks of a systems experiment (N >= 5).
 RUNS = 5

@@ -638,3 +638,50 @@ be of that code. Runs that completed every token:
   B1's S5 run, `d99e0337`.
 
 Five runs a cell still do not separate B4 to B6.
+
+## Amendment (#217): B10, an engine that offloads, against S5
+
+An adaptive engine may answer pressure by offloading pages to host memory
+instead of downgrading them (`Engine.kv_response`, ADR-0017's amendment
+#217). This is B10: the semantic source's plan for the event's bytes,
+the pages it would downgrade most offloaded at once in its stead, for
+those bytes, and read at FP16 from pinned host memory to the end.
+
+- **What it does at each kind of plan.** An emergency plan offloads in the
+  same way. A plan made because pressure persisted takes the pages sealed
+  since. An offload needs no allocation, so it cannot fail for want of
+  memory, as a downgrade's new page can.
+- **No upgrades.** No upgrade brings an offloaded page back, so B10 is run
+  against S5 alone, whose step is kept to the end. It is a condition of no
+  cell of the matrix.
+- **What it shows.** Whether exactness survives the same contention, and
+  what every step after it costs. Its timeline logs the pages offloaded
+  beside the effective bits the device holds. Its plans are counted apart
+  from downgrades (`offloads_applied`).
+
+    .venv/bin/python tools/survival_experiment.py adaptive --response offload \
+        --out data/survival/offload-s5.csv.gz --issue 217
+
+### As measured (#217)
+
+One run, at the commit dd5cf41, a log-only commit after b879058
+(`survival` `5c0c75a6`).
+
+- **It survived.** B10 completed every token. The take left 1860 MiB of
+  headroom and took 1588 MiB. The monitor saw RED after 91 ms. There was
+  no false event and no emergency plan.
+- **What it offloaded.** The first plan came at RED with 163 MiB of
+  headroom. It offloaded 14,672 pages in 0.40 s and returned 458 MiB,
+  0.58 s after the event. That was every page outside the recency floor:
+  its target of 925 MiB was more than the cache held then. Its 43 later
+  plans offloaded the pages the cache sealed as it grew, 2–14 MiB each
+  in about 20 ms.
+- **What it returned.** 890 MiB in all, every plan seen by the driver to
+  within a granule. B6 returned 748 MiB downgrading (#237's run,
+  `ad920f4f`). Free memory fell no lower than 161 MiB, against B6's 30:
+  an offloaded page leaves nothing on the device. The run ended with
+  28,532 pages in host memory, all the cache but its recency floor, at
+  0.06 bits on the device.
+- **What it cost.** Prefill from 16384 to 32704 positions took 34.7 s,
+  against B6's 12.6. The 64 tokens decoded at 6.0 a second, against
+  21.6. From the take to the end took 44.5 s, against 14.8.

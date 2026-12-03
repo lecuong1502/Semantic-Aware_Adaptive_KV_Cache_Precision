@@ -44,6 +44,15 @@ each (rq3_summary.EVICTION_NAMES), 200 runs, a sample's four from one
 turn 1; the semantic source is run again beside them, at the same code:
 
     .venv/bin/python tools/rq3.py --issue 160 --evictions
+
+With --offloads, offload at each level (#217): the screened set,
+question-blind, under the cache with nothing moved (rq3.NO_PLAN), the
+semantic source at 70% and 80% and offload at each
+(rq3_summary.OFFLOAD_NAMES), 250 runs at 8K, a sample's five from one turn
+1; --haystack-tokens 32256 runs the 32K screened set (#216) the same way:
+
+    .venv/bin/python tools/rq3.py --issue 217 --offloads
+    .venv/bin/python tools/rq3.py --issue 217 --offloads --haystack-tokens 32256
 """
 
 from __future__ import annotations
@@ -86,7 +95,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--conditions", nargs="+", default=None,
                         choices=["sources", "zipcache",
                                  *(c.name for c in (*rq3.CONDITIONS, *rq3.EVICTIONS,
-                                                    *rq3.ZIPCACHES, rq3.NO_PLAN))],
+                                                    *rq3.OFFLOADS, *rq3.ZIPCACHES,
+                                                    rq3.NO_PLAN))],
                         help="sources: ADR-0017's at each level (#149); zipcache: those and "
                              "ZipCache's at each, paired at one code (#210); default: every one of ADR-0017's, but fp16 with "
                              "--screened, whose FP16 runs screening logged")
@@ -100,6 +110,9 @@ def main(argv: list[str]) -> int:
     runs_of_their_own.add_argument(
         "--evictions", action="store_true",
         help="eviction at each level (#160) on the screened set")
+    runs_of_their_own.add_argument(
+        "--offloads", action="store_true",
+        help="offload at each level (#217) on the screened set")
     parser.add_argument("--experiments", nargs="+", default=None,
                         choices=rq3.EXPERIMENTS)
     parser.add_argument("--samples", nargs="+", default=None,
@@ -119,13 +132,13 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     ablated: dict[str, rq3.Condition] = {}
     # The mode that chooses its runs, if one does.
-    mode = next((f"--{m}" for m in ("long", "ablations", "evictions") if getattr(args, m)),
-                None)
+    mode = next((f"--{m}" for m in ("long", "ablations", "evictions", "offloads")
+                 if getattr(args, m)), None)
     if mode is not None:
         chooses = [("--screened", args.screened), ("--samples", args.samples),
                    ("--samples-per-depth", args.samples_per_depth),
                    ("--conditions", args.conditions), ("--experiments", args.experiments)]
-        if args.long:  # the ablations' and evictions' screened set may be of any haystack
+        if args.long:  # the other modes' screened set may be of any haystack
             chooses.append(("--haystack-tokens", args.haystack_tokens))
         chosen = [flag for flag, value in chooses if value]
         if chosen:
@@ -148,6 +161,8 @@ def main(argv: list[str]) -> int:
                          f"pool both, so log the sensitivity they were run with again first")
     if args.evictions:
         args.conditions, args.screened = list(rq3_summary.EVICTION_NAMES), True
+    if args.offloads:
+        args.conditions, args.screened = list(rq3_summary.OFFLOAD_NAMES), True
     args.haystack_tokens = args.haystack_tokens or needles.DEFAULT_HAYSTACK_TOKENS
     args.experiments = args.experiments or [rq3_summary.CLOSING_EXPERIMENT]
 
@@ -166,12 +181,13 @@ def main(argv: list[str]) -> int:
                                                args.haystack_tokens, args.log)
     args.conditions = conditions_for(args.conditions, screened=args.screened)
     args.experiments = list(dict.fromkeys(args.experiments))
-    blind_only = {"eviction": rq3.EVICTION_CONDITIONS, "zipcache": rq3.ZIPCACHE_CONDITIONS}
+    blind_only = {"eviction": rq3.EVICTION_CONDITIONS, "offload": rq3.OFFLOAD_CONDITIONS,
+                  "zipcache": rq3.ZIPCACHE_CONDITIONS}
     for name, conditions in blind_only.items():
         if (set(args.conditions) & set(conditions)
                 and args.experiments != [rq3_summary.CLOSING_EXPERIMENT]):
             parser.error(f"{name} is run {rq3_summary.CLOSING_EXPERIMENT} only (ADR-0017's "
-                         f"amendments, #160 and #210); drop the other experiments")
+                         f"amendments, #160, #210 and #217); drop the other experiments")
 
     engine = Engine(REPO / "models" / args.model)
     every = needles.needle_set(held_out_text(), engine.tokenizer, seed=args.needle_seed,

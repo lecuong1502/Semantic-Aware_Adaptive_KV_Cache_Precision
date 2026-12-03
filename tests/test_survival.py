@@ -123,7 +123,7 @@ def test_a_run_that_completes_survived_and_its_plans_say_what_they_returned():
     assert s["ending"] == {"state": COMPLETE, "positions": 32767, "tokens": 64, "reason": ""}
     first = s["plans"][0]
     assert first == {"level": "RED", "emergency": None, "persisting": False, "upgrades": False,
-                     "ended": "applied", "headroom_mib": 200.0, "target_mib": 888.0,
+                     "offloads": False, "ended": "applied", "headroom_mib": 200.0, "target_mib": 888.0,
                      "short": True, "moves": 300, "applied": 300, "skipped": 0, "batches": 1,
                      "planning_ms": 4.0, "applying_ms": 50.0, "returned_mib": 400.0,
                      "seen_mib": 400.0, "seen_within_granule": True,
@@ -131,7 +131,8 @@ def test_a_run_that_completes_survived_and_its_plans_say_what_they_returned():
     assert s["plans"][1]["persisting"] is True
     assert s["plans"][1]["event_to_applied_ms"] is None  # not made on its event
     assert s["totals"] == {"plans": 2, "emergency_plans": 0, "downgrades_applied": 340,
-                           "upgrades_applied": 0, "returned_mib": 410.0, "seen_mib": 410.0,
+                           "upgrades_applied": 0, "offloads_applied": 0,
+                           "returned_mib": 410.0, "seen_mib": 410.0,
                            "every_plan_seen_within_granule": True}
 
 
