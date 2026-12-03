@@ -242,19 +242,20 @@ class Step(NamedTuple):
     """What a generation's cache held at a step, when it reported one: the
     time, on time.monotonic(), the state and position reported, and the
     cache's effective bits and (layer, page)s below FP16 (Engine.held_bits),
-    None before it holds a full page."""
+    None before it holds a full page, and those offloaded (#217)."""
 
     t: float
     state: str
     position: int
     effective_bits: float | None
     pages_below_fp16: int | None
+    pages_offloaded: int | None = None
 
 
 def sample(engine: Engine, state: str, position: int) -> Step:
     bits = engine.held_bits() or {}
     return Step(time.monotonic(), state, position, bits.get("effective_bits"),
-                bits.get("pages_below_fp16"))
+                bits.get("pages_below_fp16"), bits.get("pages_offloaded"))
 
 
 def run(engine: Engine, prompt: np.ndarray, new_tokens: int, *, contention_at: int,

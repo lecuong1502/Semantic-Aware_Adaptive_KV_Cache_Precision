@@ -100,8 +100,9 @@ downgrade can quantise from FP16 and an upgrade can restore the page bit
 for bit (#88, #94). A page has one. A move from it to a quantised tier, down or up,
 uploads it to an FP16 page of the allocator's, `(layer, -4)`, for as long as
 the move takes (#95, #96); an upgrade to FP16 copies it into the new page.
-_Avoid_: backup, host copy, offload (offloading moves a page off the device;
-a shadow sits beside it)
+An offloaded page is read from its shadow (#217).
+_Avoid_: backup, host copy, offload (offloading frees the page on the
+device and reads its shadow in its place; a shadow alone sits beside it)
 
 **Staging page**:
 Where a downgrade or an upgrade writes a page's new bytes, at the target tier, while the
@@ -534,13 +535,16 @@ by Spearman's rho, it tests the policy's premise page by page.
 How an RQ3 run holds its cache (ADR-0017, #147): FP16; a score source at a
 level, a controlled plan from semantic, uniform, random or zipcache scores
 for 70% or 80% of the FP16 bytes outside the recency floor; or a static tier, every
-page born at INT8 (#206), INT4 or INT2; an ablation; or eviction at a level.
+page born at INT8 (#206), INT4 or INT2; an ablation; or eviction or
+offload at a level.
 RQ3's two experiments, question-blind and question-aware, are when a
 condition's plan is made. The survival matrix's conditions are B1 to B6 and
 B8: static engines at FP16, INT4 and INT2, the adaptive engine from the
 uniform, random and semantic sources, and a static engine at INT8. B7 is
 RQ3's eviction, and B9 its zipcache source (#210), which have no session of
-their own to survive.
+their own to survive. B10 is offload (#217): RQ3's at a level, and the
+adaptive engine from semantic scores that offloads instead of downgrading,
+run against S5 alone.
 _Avoid_: arm, treatment, setting
 
 **Full policy**:
@@ -572,6 +576,18 @@ measured against the same pages masked, kept and read by no query, to the
 bit; masked as a later position is, by the attention kernel's -inf. A
 page, not a token, is what is evicted: the cache's unit.
 _Avoid_: dropping, pruning, offloading (that keeps the bytes elsewhere)
+
+**Offload**:
+A condition of ArkVale's and FlexGen's family (#217), the lossless
+alternative to a downgrade: at a level, eviction's pages, for the same
+bytes, are freed on the device and read from then on at FP16 from their
+shadows in pinned host memory, mapped into the device's address space,
+across PCIe. A page with no shadow has one taken first. Attention over an
+offloaded page is, to the bit, attention over it on the device at FP16; what
+it costs is the link's time, every step. An offloaded page never moves
+again, and holds no device bytes, so its effective bits are none, as an
+evicted page's. B10 answers pressure this way.
+_Avoid_: swapping, spilling, eviction (an evicted page is not read again)
 
 **Controlled plan**:
 A requantisation plan the engine is asked for between two turns, for a byte

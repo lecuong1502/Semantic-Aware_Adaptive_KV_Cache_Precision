@@ -220,6 +220,16 @@ and FlexGen \citep{sheng2023flexgen} offloads to host memory and disk. They
 treat capacity as fixed when the model loads; Section~\ref{sec:survival}
 measures what that means for llama.cpp under contention.
 
+\paragraph{Offloading the cache.} FlexGen places the cache in host memory by a
+static policy. ArkVale \citep{chen2024arkvale} moves evicted pages to host
+memory and recalls those a query needs, InfiniGen \citep{lee2024infinigen}
+prefetches the entries the next layer will attend to, and ShadowKV
+\citep{sun2025shadowkv} keeps low-rank keys on the GPU and fetches values for
+sparse attention. They spend the host link's bandwidth to save device memory,
+and those that read only part of what they keep give up exactness again. We
+run the exact, dense end of the family at equal bytes, every page a plan
+chooses read from host memory at FP16 every step (Section~\ref{sec:rq3}).
+
 \paragraph{Uniform cache quantisation.} KVQuant \citep{hooper2024kvquant} and
 KIVI \citep{liu2024kivi} show that the cache tolerates aggressive quantisation;
 KIVI quantises keys per channel and values per token and reaches two bits. We

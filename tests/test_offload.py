@@ -10,6 +10,7 @@ the same cache with those pages on the device at FP16, which is ADR-0006's
 gate with nothing to spare.
 """
 
+import json
 from dataclasses import asdict
 
 import numpy as np
@@ -448,3 +449,6 @@ def test_an_engine_that_offloads_survives_s5_as_b10(tmp_path, monkeypatch):
     assert r["plans"] and all(p["offloads"] for p in r["plans"])
     assert r["totals"]["offloads_applied"] > 0 and r["totals"]["downgrades_applied"] == 0
     assert r["held"]["fp16_fraction"] == 1.0
+    timeline = [json.loads(line) for line in
+                (tmp_path / "b10.timeline.jsonl").read_text().splitlines()]
+    assert timeline[-1]["pages_offloaded"] > 0 and timeline[-1]["pages_below_fp16"] == 0

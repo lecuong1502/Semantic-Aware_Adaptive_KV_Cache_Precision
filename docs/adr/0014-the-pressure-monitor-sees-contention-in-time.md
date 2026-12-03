@@ -638,3 +638,26 @@ be of that code. Runs that completed every token:
   B1's S5 run, `d99e0337`.
 
 Five runs a cell still do not separate B4 to B6.
+
+## Amendment (#217): B10, an engine that offloads, against S5
+
+An adaptive engine may answer pressure by offloading pages to host memory
+instead of downgrading them (`Engine.kv_response`, ADR-0017's amendment
+#217). This is B10: the semantic source's plan for the event's bytes,
+the pages it would downgrade most offloaded at once in its stead, for
+those bytes, and read at FP16 from pinned host memory to the end.
+
+- **What it does at each kind of plan.** An emergency plan offloads in the
+  same way. A plan made because pressure persisted takes the pages sealed
+  since. An offload needs no allocation, so it cannot fail for want of
+  memory, as a downgrade's new page can.
+- **No upgrades.** No upgrade brings an offloaded page back, so B10 is run
+  against S5 alone, whose step is kept to the end. It is a condition of no
+  cell of the matrix.
+- **What it shows.** Whether exactness survives the same contention, and
+  what every step after it costs. Its timeline logs the pages offloaded
+  beside the effective bits the device holds. Its plans are counted apart
+  from downgrades (`offloads_applied`).
+
+    .venv/bin/python tools/survival_experiment.py adaptive --response offload \
+        --out data/survival/offload-s5.csv.gz --issue 217
