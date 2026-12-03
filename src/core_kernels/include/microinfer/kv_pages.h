@@ -268,6 +268,12 @@ namespace microinfer
     // FP16 bytes, and is refused. Needs a cache that seals, and no
     // diagnostic Halves.
     void offload(int layer, int page);
+    // Offloads every page of `keys` as offload() would, one by one, but
+    // with the pinned host memory for the shadows they lack reserved at
+    // once (#205's reserve), not one allocation for each kAllocationBytes.
+    // Refused before anything changes: a page named twice, or one that
+    // offload() would refuse.
+    void offload_pages(const std::vector<PageKey> &keys);
 
     // Whether the page has been evicted, masked, or offloaded.
     bool evicted(PageKey key) const { return evicted_.count(key) != 0; }

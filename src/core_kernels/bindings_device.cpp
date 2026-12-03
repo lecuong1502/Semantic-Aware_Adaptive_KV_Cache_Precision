@@ -942,6 +942,24 @@ void bind_device(py::module_ &parent)
            "FP16 from its shadow in pinned host memory, over PCIe, taken now "
            "if a downgrade has not taken it. Nothing is lost, and nothing "
            "moves it again.")
+      .def(
+          "offload_pages",
+          [](KVPages &c, const std::vector<std::pair<int, int>> &pages)
+          {
+            std::vector<microinfer::PageKey> keys;
+            keys.reserve(pages.size());
+            for (const auto &[layer, page] : pages)
+            {
+              keys.push_back({layer, page});
+            }
+            py::gil_scoped_release release;
+            c.offload_pages(keys);
+          },
+          py::arg("pages"),
+          "Offload every (layer, page) of `pages`, as offload does, the "
+          "pinned memory for the shadows they lack reserved at once. Refused "
+          "before anything changes: a page named twice, or one offload "
+          "refuses.")
       .def("mask", &KVPages::mask, py::arg("layer"), py::arg("page"),
            "Keep a sealed page of positions, and let no query attend to it: "
            "the reference an eviction is measured against (#160).")

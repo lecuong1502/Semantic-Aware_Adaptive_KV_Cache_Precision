@@ -54,16 +54,20 @@ eviction or offload, and DECODE_STEPS tokens decoded after it, timed step by
 step as decode is. One "decode-throughput" entry a length and condition,
 with the plan, the tiers' shares, offloaded pages among them, and the GPU's
 PCIe link, which an offloaded page is read across: what offload's
-exactness costs in time, against what a downgrade costs in quality.
+exactness costs in time, against what a downgrade costs in quality. Every
+condition decodes with the scorer on, after SCORED_STEPS tokens, so its
+rates are compared with each other, within one run of --conditions, and
+not with plain decode's, whose cache does not adapt and whose context is
+SCORED_STEPS shorter.
 """
 
 from __future__ import annotations
 
 import argparse
 import statistics
-from dataclasses import asdict
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -188,7 +192,7 @@ def after_plan(engine: Engine, snapshot, cond: rq3.Condition, repeat: int,
     step timed from the token before's report: each run's rate, the median
     run's, the last run's plan, its effective bits and its tiers' shares
     over every page of positions."""
-    rates, timed = [], []
+    rates, steps_timed = [], []
     for i in range(warmup + repeat):
         token_s: list[float] = []
         with rq3.set_for(engine, cond), engine.conversation(start=snapshot) as chat:
@@ -197,8 +201,8 @@ def after_plan(engine: Engine, snapshot, cond: rq3.Condition, repeat: int,
                       report=step_clock(token_s))
         if i >= warmup:
             rates.append(len(token_s) / sum(token_s))
-            timed.append(len(token_s))
-    return {"prompt_tokens": snapshot.length, "steps": DECODE_STEPS, "steps_timed": timed,
+            steps_timed.append(len(token_s))
+    return {"prompt_tokens": snapshot.length, "steps": DECODE_STEPS, "steps_timed": steps_timed,
             "tokens_per_second": statistics.median(rates), "runs_tokens_per_second": rates,
             "plan": rq3.plan_summary(planned.record), "effective_bits": planned.bits,
             "tier_shares": rq3.tier_shares(planned.tiers)}

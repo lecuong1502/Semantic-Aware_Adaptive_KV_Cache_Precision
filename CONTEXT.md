@@ -589,6 +589,19 @@ again, and holds no device bytes, so its effective bits are none, as an
 evicted page's. B10 answers pressure this way.
 _Avoid_: swapping, spilling, eviction (an evicted page is not read again)
 
+**Response**:
+What an adaptive engine does with the pages a plan chooses
+(`Engine.kv_response`, #217): downgrade them, ADR-0016's policy, or offload
+those it would downgrade most for the plan's bytes. Pressure, persisting
+pressure and an emergency are answered alike.
+_Avoid_: action, strategy (the planner's policy is what chooses the pages)
+
+**Place**:
+Where a page of positions is, by its index in a tier map
+(`controller.PLACES`): one of the four tiers, evicted (#160) or offloaded
+(#217). A tier is a place that holds device bytes.
+_Avoid_: state, status
+
 **Controlled plan**:
 A requantisation plan the engine is asked for between two turns, for a byte
 target and a score source given by the experiment rather than by a

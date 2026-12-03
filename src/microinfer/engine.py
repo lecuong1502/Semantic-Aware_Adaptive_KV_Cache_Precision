@@ -1700,9 +1700,12 @@ class Engine:
         batch, which the record is given, and mark it applied. Neither
         allocates, so neither fails for want of memory."""
         pages, cache_before = cache.pages, cache.nbytes
-        release = pages.offload if offloads else pages.evict
-        for layer, page in zip(entry.plan.layers.tolist(), entry.plan.pages.tolist()):
-            release(layer, page)
+        chosen = list(zip(entry.plan.layers.tolist(), entry.plan.pages.tolist()))
+        if offloads:
+            pages.offload_pages(chosen)  # their shadows' memory pinned at once
+        else:
+            for layer, page in chosen:
+                pages.evict(layer, page)
         entry.batches.append(AppliedBatch(0, len(entry.plan), time.perf_counter() - started,
                                           cache_before, cache.nbytes, own_before,
                                           self._own_bytes(), time.monotonic()))

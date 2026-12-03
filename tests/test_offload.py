@@ -111,8 +111,7 @@ def test_an_offloaded_pages_device_memory_returns_to_the_driver_and_its_bytes_li
     held = {key: allocator.read(*key) for key in allocator.pages(Tier.FP16)}
     cache.downgrade(0, 7, Tier.INT4)
     gone = [(layer, page) for layer in range(LAYERS) for page in range(400)]
-    for layer, page in gone:
-        cache.offload(layer, page)
+    cache.offload_pages(gone)
     granule = allocator.granule_bytes
     left = len(allocator.pages(Tier.FP16)) * allocator.page_bytes(Tier.FP16)
     assert allocator.mapped_bytes(Tier.FP16) == -(-left // granule) * granule < before
@@ -152,6 +151,13 @@ def test_what_an_offload_refuses():
             call()
     with pytest.raises(Exception, match="not in the page table"):
         cache.page_tier(0, 1)
+    # A batch is refused whole: nothing of it is offloaded.
+    for batch in ([(0, 0), (0, 2), (0, 0)], [(0, 0), (0, 1)], [(0, 0), (0, 3)]):
+        with pytest.raises(ValueError):
+            cache.offload_pages(batch)
+    assert cache.offloaded().sum() == 1
+    cache.offload_pages([(0, 0), (1, 2)])
+    assert cache.offloaded()[0, 0] and cache.offloaded()[1, 2]
     from test_quantised_pages import pages_for
     allocator, born = pages_for(CFG, page_tokens, Tier.INT4)
     rng = np.random.default_rng(5)

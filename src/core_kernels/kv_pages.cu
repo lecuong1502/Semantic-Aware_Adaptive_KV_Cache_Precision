@@ -607,35 +607,62 @@ namespace microinfer
 
   void KVPages::offload(int layer, int page)
   {
-    const PageKey key = require_held(layer, page, "offload");
-    if (masked(key))
+    offload_pages({PageKey{layer, page}});
+  }
+
+  void KVPages::offload_pages(const std::vector<PageKey> &keys)
+  {
+    // Every page is checked before any moves, so a refusal changes nothing.
+    std::set<PageKey> named;
+    std::size_t unshadowed = 0;
+    for (const PageKey &asked : keys)
     {
-      throw std::invalid_argument(
-          page_name(key) +
-          " is masked, the reference an eviction is measured against; "
-          "offload another cache's page");
-    }
-    const ResolvedPage resolved = resolve_page(key);
-    if (!shadows_.contains(key))
-    {
-      // Below FP16 a page's own bytes are codes: its FP16 bytes are only
-      // ever its shadow's, which a page born at a quantised tier never had.
-      if (resolved.tier != Tier::FP16)
+      const PageKey key =
+          require_held(asked.layer, asked.page_index, "offload");
+      if (!named.insert(key).second)
       {
         throw std::invalid_argument(
-            page_name(key) + " was born at " + tier_name(resolved.tier) +
-            " and has no FP16 bytes to offload; only a page sealed at FP16 "
-            "does");
+            page_name(key) + " is named twice; a page is offloaded once");
       }
-      // Synchronous, after every launch already enqueued, which may still
-      // read the page.
-      shadows_.take(key, reinterpret_cast<const void *>(resolved.address));
+      if (masked(key))
+      {
+        throw std::invalid_argument(
+            page_name(key) +
+            " is masked, the reference an eviction is measured against; "
+            "offload another cache's page");
+      }
+      if (!shadows_.contains(key))
+      {
+        // Below FP16 a page's own bytes are codes: its FP16 bytes are only
+        // ever its shadow's, which a page born at a quantised tier never had.
+        const Tier tier = page_tier(key);
+        if (tier != Tier::FP16)
+        {
+          throw std::invalid_argument(
+              page_name(key) + " was born at " + tier_name(tier) +
+              " and has no FP16 bytes to offload; only a page sealed at FP16 "
+              "does");
+        }
+        ++unshadowed;
+      }
     }
-    // The free waits for the device as evict's does, moves the tier's tail
-    // into the slot and advances the allocator's generation, so the next
-    // launch resolves the tables anew, this page at its shadow.
-    allocator_.free(key);
-    offloaded_.insert(key);
+    shadows_.reserve(unshadowed);
+    for (const PageKey &key : keys)
+    {
+      if (!shadows_.contains(key))
+      {
+        // Synchronous, after every launch already enqueued, which may still
+        // read the page. The address is resolved now: the free before it
+        // may have moved the page.
+        shadows_.take(
+            key, reinterpret_cast<const void *>(resolve_page(key).address));
+      }
+      // The free waits for the device as evict's does, moves the tier's
+      // tail into the slot and advances the allocator's generation, so the
+      // next launch resolves the tables anew, this page at its shadow.
+      allocator_.free(key);
+      offloaded_.insert(key);
+    }
   }
 
   void KVPages::evict(int layer, int page)
