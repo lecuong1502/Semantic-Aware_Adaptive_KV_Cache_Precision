@@ -22,6 +22,11 @@ until its runs log a timeline, #216's. A KL marked >= is a lower bound:
 some of the time was below the lowest bits measured, and its top-1,
 marked <=, an upper bound.
 
+The restart baselines R1 and R2 (#218), and B10 (#217), get their rows
+where they were run; the stall table gives each cell's restarts, the tiers
+they went to, their stalls from the failure to the next step, and the
+longest time between two steps after the take, for every run that logged it.
+
 With --this-code, only the runs logged at this code are pooled (#216, which
 runs every cell again on one commit): S5's and S6's first run then that
 code's, and a matrix cell its five.
@@ -76,9 +81,13 @@ def main(argv: list[str]) -> int:
     benchlog.append(survival_summary.SUMMARY_KIND, model=args.model, context_length=None,
                     precision_tiers=None, config=config, results=summary, log=args.log)
 
+    # The matrix's conditions, then those run beside it where they were run.
+    named = {c for cells in summary["survival"].values() for c in cells}
+    conditions = [*matrix.CONDITIONS, *(c for c in (*matrix.RESTARTS, matrix.OFFLOADING)
+                                        if c in named)]
     print("| Condition | " + " | ".join(survival_summary.TABLE_SCENARIOS) + " |")
     print("|---|" + "---|" * len(survival_summary.TABLE_SCENARIOS))
-    for condition in matrix.CONDITIONS:
+    for condition in conditions:
         cells = [summary["survival"].get(s, {}).get(condition)
                  for s in survival_summary.TABLE_SCENARIOS]
         print(f"| {condition} | " + " | ".join(rate_cell(c) for c in cells) + " |")
@@ -98,19 +107,37 @@ def main(argv: list[str]) -> int:
     print("\nEffective bits over time, share at FP16 (measured/runs)")
     print("| Condition | " + " | ".join(columns) + " |")
     print("|---|" + "---|" * len(columns))
-    for condition in matrix.CONDITIONS:
+    for condition in conditions:
         print(f"| {condition} | " + " | ".join(
             bits_cell(held[s].get(condition)) for s in columns) + " |")
     print(f"\nSession KL from FP16, top-1 (continuation, {summary['quality_source']}); "
           "perplexity of the static tiers")
     print("| Condition | " + " | ".join(columns) + " | Perplexity |")
     print("|---|" + "---|" * (len(columns) + 1))
-    for condition in matrix.CONDITIONS:
+    for condition in conditions:
         ppl = perplexity.get(condition)
         print(f"| {condition} | " + " | ".join(
             quality_cell(held[s].get(condition)) for s in columns)
             + f" | {'-' if ppl is None else f'{ppl:.3f}'} |")
+
+    print("\nStalls: restarts (runs restarted/runs), the tiers gone to, the stall from "
+          "the failure to the next step and the longest step after the take, "
+          "median / max in s")
+    print("| Scenario | Condition | Restarts | Tiers | Stall | Longest step |")
+    print("|---|---|---|---|---|---|")
+    for scenario, by_condition in summary["stalls"].items():
+        for condition, c in by_condition.items():
+            print(f"| {scenario} | {condition} | {c['restarts']} "
+                  f"({c['runs_restarted']}/{c['runs']}) | "
+                  + (", ".join(f"{t} {n}" for t, n in c["to_tiers"].items()) or "-")
+                  + f" | {seconds_cell(c['stall_s'])} | {seconds_cell(c['longest_step_s'])} |")
     return 0
+
+
+def seconds_cell(spread: dict | None) -> str:
+    """Seconds' median / max, and how many."""
+    return "-" if spread is None else (
+        f"{spread['median']:.2f} / {spread['max']:.2f} (n={spread['n']})")
 
 
 def bits_cell(cell: dict | None) -> str:

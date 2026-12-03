@@ -544,7 +544,8 @@ uniform, random and semantic sources, and a static engine at INT8. B7 is
 RQ3's eviction, and B9 its zipcache source (#210), which have no session of
 their own to survive. B10 is offload (#217): RQ3's at a level, and the
 adaptive engine from semantic scores that offloads instead of downgrading,
-run against S5 alone.
+run against S5 alone. R1 and R2 are the restart baselines (#218), run
+against S1 and S5 beside the matrix's conditions.
 _Avoid_: arm, treatment, setting
 
 **Full policy**:
@@ -587,7 +588,8 @@ offloaded page is, to the bit, attention over it on the device at FP16; what
 it costs is the link's time, every step. An offloaded page never moves
 again, and holds no device bytes, so its effective bits are none, as an
 evicted page's. B10 answers pressure this way.
-_Avoid_: swapping, spilling, eviction (an evicted page is not read again)
+_Avoid_: swapping, spilling (R2's spill brings the cache back to the
+device), eviction (an evicted page is not read again)
 
 **Response**:
 What an adaptive engine does with the pages a plan chooses
@@ -595,6 +597,29 @@ What an adaptive engine does with the pages a plan chooses
 those it would downgrade most for the plan's bytes. Pressure, persisting
 pressure and an emergency are answered alike.
 _Avoid_: action, strategy (the planner's policy is what chooses the pages)
+
+**Restart baseline**:
+A static FP16 engine that answers an allocation that failed without
+adapting, and goes on (`Engine.kv_on_oom`, #218): the simplest answer to
+running out, catching the error and resuming. R1 *restarts*: it keeps the
+token ids, frees the cache, and prefills them again into a cache a tier
+lower. R2 *spills*: it copies the whole cache to host memory, frees it,
+and re-admits its FP16 rows into a cache a tier lower, quantised there.
+The tier is INT8 if the whole generation fits there in what the driver has
+free once the cache is freed, else INT4; a failure after it goes lower
+again, and below INT4 the engine runs out as B1 does. Either then runs the
+failed step again. The whole cache drops a tier at once, where a plan
+drops the pages it chooses.
+_Avoid_: recovery (a pulse's restore is the recovery), fallback
+
+**Stall**:
+The time from a restart's failure to the next step the generation
+reports beyond the position it failed at (#218): what a user waits while
+R1 prefills again or R2 copies and re-admits. The adaptive engine's is a
+plan's application, milliseconds; every run logs the longest time
+between two steps after the take, whatever made it, for the two to be
+set side by side.
+_Avoid_: pause, hang, latency (a token's latency is its decode step's)
 
 **Place**:
 Where a page of positions is, by its index in a tier map

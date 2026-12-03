@@ -65,12 +65,14 @@ from .schedule import Schedule
 
 
 class Condition(NamedTuple):
-    """An engine of the matrix: its cache's tier, whether it adapts, and
-    where an adaptive one's plans take their scores."""
+    """An engine of the matrix: its cache's tier, whether it adapts, where
+    an adaptive one's plans take their scores, and what a static one does
+    when an allocation fails (Engine.kv_on_oom, #218)."""
 
     kv_tier: str
     adaptive: bool
     score_source: str | None
+    on_oom: str | None = None
 
 
 CONDITIONS = {
@@ -84,6 +86,17 @@ CONDITIONS = {
     # RQ3's eviction, which holds no session to survive.
     "B8": Condition("INT8", False, None),
 }
+#: The restart baselines (#218): a static FP16 engine that, when an
+#: allocation fails, prefills its ids again a tier lower (R1) or spills its
+#: cache to the host and re-admits it a tier lower (R2), and goes on. Run
+#: against S1 and S5, beside the matrix's conditions, not among its
+#: defaults.
+RESTARTS = {
+    "R1": Condition("FP16", False, None, "restart"),
+    "R2": Condition("FP16", False, None, "spill"),
+}
+#: Every condition a run of the survival tool can name.
+EVERY_CONDITION = {**CONDITIONS, **RESTARTS}
 #: The adaptive engine from semantic scores that offloads the pages its
 #: plans choose to host memory instead of downgrading them (#217): run
 #: against S5 alone, a condition of no cell of the matrix.
@@ -133,14 +146,16 @@ GRID_GAP_S = 3.0
 RECORDINGS = tuple(f"scenario-with-r{k}.csv.gz" for k in range(1, 6))
 
 
-def condition_of(kv_tier: str, adaptive: bool, score_source: str | None) -> str:
-    """The name of the condition an engine is: B1 to B6, or B8."""
-    wanted = Condition(kv_tier, adaptive, score_source if adaptive else None)
-    for name, condition in CONDITIONS.items():
+def condition_of(kv_tier: str, adaptive: bool, score_source: str | None,
+                 on_oom: str | None = None) -> str:
+    """The name of the condition an engine is: B1 to B6, B8, R1 or R2."""
+    wanted = Condition(kv_tier, adaptive, score_source if adaptive else None, on_oom)
+    for name, condition in EVERY_CONDITION.items():
         if condition == wanted:
             return name
     raise ValueError(f"no condition is a {'adaptive' if adaptive else 'static'} "
-                     f"{kv_tier} engine with {score_source} scores")
+                     f"{kv_tier} engine with {score_source} scores"
+                     + ("" if on_oom is None else f" that does {on_oom!r} on out of memory"))
 
 
 def base_bytes(headroom_bytes: int, *, leave_bytes: int, simulator_context_bytes: int) -> int:

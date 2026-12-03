@@ -680,8 +680,9 @@ namespace microinfer
                               std::to_string(pages_ * page_tokens_) + " held");
     }
     const std::size_t row_bytes = kv_width_ * sizeof(__half);
-    const std::size_t half = static_cast<std::size_t>(page_tokens_) * row_bytes;
-    std::vector<std::uint8_t> page(2 * half);
+    const std::size_t half_bytes =
+        static_cast<std::size_t>(page_tokens_) * row_bytes;
+    std::vector<std::uint8_t> page(2 * half_bytes);
     for (int i = 0; i * page_tokens_ < n; ++i)
     {
       const ResolvedPage resolved = resolve_page({layer, i});
@@ -693,7 +694,7 @@ namespace microinfer
       const std::size_t at =
           static_cast<std::size_t>(i) * page_tokens_ * kv_width_;
       std::memcpy(keys + at, page.data(), rows * row_bytes);
-      std::memcpy(values + at, page.data() + half, rows * row_bytes);
+      std::memcpy(values + at, page.data() + half_bytes, rows * row_bytes);
     }
   }
 

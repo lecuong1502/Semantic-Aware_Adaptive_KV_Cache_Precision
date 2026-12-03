@@ -685,3 +685,69 @@ One run, at the commit dd5cf41, a log-only commit after b879058
 - **What it cost.** Prefill from 16384 to 32704 positions took 34.7 s,
   against B6's 12.6. The 64 tokens decoded at 6.0 a second, against
   21.6. From the take to the end took 44.5 s, against 14.8.
+
+## Amendment (#218): R1 and R2, the restart baselines, against S1 and S5
+
+The simplest answer to running out of memory is to catch the error and
+resume. A reviewer asks why that is not enough. R1 and R2 are that
+answer, made as well as it can be made at the engine's seam
+(`Engine.kv_on_oom`). Each is a static FP16 engine, B1, until an
+allocation fails.
+
+- **R1, restart.** Keep the token ids the cache holds, free the cache,
+  and prefill them again into a cache a tier lower. The failed step then
+  runs again. A prefill that failed goes on in its own workspace. A
+  decode step that failed takes a prefill's workspace once the cache is
+  freed.
+- **R2, spill.** Copy the whole cache to host memory, free it, and
+  re-admit its FP16 rows into a cache a tier lower, quantised there as a
+  page born at that tier is (`KVPages::spill`, `PagedCache.readmit`). The
+  failed step then runs again. From then on the cache keeps on the host
+  what it stores, so that a second failure, below FP16, spills those rows
+  and not its codes.
+- **Which tier.** INT8, if the whole generation's cache fits there in
+  what the driver has free once the FP16 cache is freed. Otherwise INT4,
+  as the issue asks. A failure at INT8, or while prefilling or
+  re-admitting there, goes to INT4. A failure at INT4 is B1's: the
+  engine runs out. INT2 is not a restart's tier. Static INT2 kept 41 of
+  50 needles and a KL of 0.19, so it is no answer a deployed engine would
+  choose. The adaptive engine reaches it only for the pages its plan
+  chooses.
+- **What is logged.** Every restart, with:
+  - the error and the position;
+  - its tiers;
+  - the bytes freed and the bytes free;
+  - the time to copy, to prefill or re-admit, and in all;
+  - its **stall**, the time from the failure to the next step the
+    generation reported beyond that position, which is the wait a user
+    sees (`survival.restarts`).
+
+  Every run, of any condition, logs the longest time between two steps
+  after the take (`survival.longest_step`). For the adaptive engine that
+  is a plan's application, or a prefill chunk.
+- **Quality afterwards.** A restart's session is read from what it held
+  over time, as an adaptive one's is. Its curve runs from static INT4
+  through static INT8 to FP16, at continuation fidelity's points. R1's
+  cache after a restart is static INT8's or INT4's, prefilled at that
+  tier. R2's pages before the failure were computed at FP16 and only
+  quantised after it, so its KL is likely below the curve's. That
+  difference is not measured.
+- **Where it is run.** S5's step, one run each. S1's pulse grid, five
+  runs each, which ended B1 in every run. R1 and R2 are named beside the
+  matrix's conditions, and are not among its defaults. A failed CUDA
+  allocation now clears the error it records (`cuda_check`). Otherwise
+  an engine that goes on after running out read that error as its next
+  kernel's failure.
+
+  A failure while prefilling stalls until the chunk run again reports,
+  not a token: in S5 the take comes during the prefill, and the first
+  token after it is the prefill's end, whatever the engine.
+- **GPU hours.** About 2.5. S5's two runs, each 32K prefilled and 64
+  decoded, take a few minutes each with loading. S1's ten runs decode
+  16K tokens at a static engine's 21–25 tokens a second near 32K, about
+  13 minutes a run, as B2's and B8's did in #216.
+
+    .venv/bin/python tools/survival_matrix.py --issue 218 --conditions R1 R2 \
+        --scenarios S5 --runs 1 --out-dir data/survival/matrix-218
+    .venv/bin/python tools/survival_matrix.py --issue 218 --conditions R1 R2 \
+        --scenarios S1 --out-dir data/survival/matrix-218

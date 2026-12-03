@@ -37,6 +37,13 @@ decode, each step's held until the next, and the share of that time at
 FP16, with the steps themselves, from which the survival summary reads a
 session's quality (ADR-0014's amendment).
 
+**A restart** (#218) is a static engine's answer to an allocation that
+failed, R1's or R2's (Engine.kv_on_oom): `restarts` gives each with its
+stall, the time from the failure to the next step the generation reported,
+the stall a user sees, which for the adaptive engine is a plan's
+application; `longest_step` the longest time between two steps after the
+take, whatever made it, for every condition alike.
+
 **A scheduled scenario** (#190) is the run with the simulator playing a
 schedule in S5's step's place, S1 to S4 of the survival matrix
 (survival_matrix): made from the headroom at the take, the run ending with
@@ -60,7 +67,8 @@ import numpy as np
 from . import _microinfer, controller, evaluation, nvml, recorder, replay
 from .config import ModelConfig
 from .contention import spread
-from .engine import COMPLETE, Ending, Engine, PlanRecord, PressureRecord, paged_cache_bytes
+from .engine import (COMPLETE, Ending, Engine, PlanRecord, PressureRecord, RestartRecord,
+                     paged_cache_bytes)
 from .footprint import MIB
 from .monitor import PressureEvent, Thresholds
 from .schedule import Schedule
@@ -183,6 +191,33 @@ def _plan(record: PlanRecord, granule: int) -> dict:
             "event_to_applied_ms": round((batches[-1].at_seconds
                                           - record.pressure.event.t_mono_ns / 1e9) * 1e3, 3)
             if on_event else None}
+
+
+def restarts(records: Sequence[RestartRecord], timeline: Sequence[Step]) -> list[dict]:
+    """Each restart (#218), with its stall: from the failure to the first
+    step reported after it beyond the position it failed at, the step run
+    again, and that step's state; None if the generation reported none."""
+    rows = []
+    for r in records:
+        resumed = next((step for step in timeline
+                        if step.t > r.failed_at and step.position > r.positions), None)
+        rows.append({"response": r.response, "error": r.error, "positions": r.positions,
+                     "state": None if resumed is None else resumed.state,
+                     "from_tier": r.from_tier, "to_tier": r.to_tier,
+                     "freed_mib": r.freed_bytes / MIB, "free_mib": r.free_bytes / MIB,
+                     "spill_s": r.spill_seconds, "readmit_s": r.readmit_seconds,
+                     "seconds": r.seconds,
+                     "stall_s": None if resumed is None else resumed.t - r.failed_at})
+    return rows
+
+
+def longest_step(timeline: Sequence[Step], since: float) -> float | None:
+    """The longest time between two steps reported after `since`, from
+    `since` to the first of them included (#218): a restart's stall, an
+    adaptive engine's plan, or a prefill chunk, whichever was longest. None
+    with no step after it."""
+    times = [since] + [step.t for step in timeline if step.t > since]
+    return max((b - a for a, b in zip(times, times[1:])), default=None)
 
 
 def waits(pressure_events: Sequence[PressureRecord], plans: Sequence[PlanRecord]) -> dict:

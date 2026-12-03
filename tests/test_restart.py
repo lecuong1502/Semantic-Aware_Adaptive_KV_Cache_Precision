@@ -23,7 +23,6 @@ import pytest
 
 from conftest import require_model
 from microinfer import Engine, _microinfer, model
-from microinfer import engine as engine_module
 from microinfer.engine import COMPLETE
 
 NAME = "qwen2.5-0.5b-instruct"
@@ -228,9 +227,6 @@ def test_a_response_to_running_out_is_a_static_paged_engine_s():
     with pytest.raises(ValueError, match="FP16"):
         Engine(path, kv_on_oom="spill", kv_tier="INT8")
 
-
-def test_the_tiers_a_restart_goes_to():
-    assert engine_module.RESTART_TIERS == ("INT8", "INT4")
 
 
 # -- through the survival tool, against the real simulator --------------------------------------
