@@ -191,6 +191,41 @@ class Ending:
     reason: str = ""
 
 
+#: The tiers a static engine that ran out of memory starts again at (#218),
+#: highest first: R1 and R2 take the first below the cache's own at which
+#: the whole generation fits in what the driver has free once the cache is
+#: freed, and the lowest if none does.
+RESTART_TIERS = ("INT8", "INT4")
+
+
+@dataclass
+class RestartRecord:
+    """How a static engine answered running out of memory (#218): with R1's
+    `restart`, prefilling its ids again, or R2's `spill`, re-admitting its
+    rows from the host, at `to_tier`, from the cache at `from_tier` that
+    held `positions` when the allocation failed with `error`."""
+
+    response: str
+    error: str
+    positions: int
+    from_tier: str
+    to_tier: str
+    #: When the allocation failed, on time.monotonic(), the clock of a
+    #: generation's report: the stall a user sees runs from here to the
+    #: next step (survival.restarts).
+    failed_at: float
+    #: The device memory the freed cache held, by its allocator, and what
+    #: the driver had free once it was freed, which the tier was chosen by.
+    freed_bytes: int
+    free_bytes: int
+    #: The time to copy the cache to the host (R2's alone), to prefill or
+    #: re-admit it at the new tier, and the whole answer, the failed step
+    #: not included.
+    spill_seconds: float
+    readmit_seconds: float
+    seconds: float
+
+
 class ForcingExhausted(RuntimeError):
     """Teacher forcing ran out of device memory, again after an emergency
     plan, or with nothing to downgrade (Conversation.force): a turn would
@@ -874,6 +909,11 @@ class Engine:
     #: them (ADR-0016), or offload those it would downgrade most, for its
     #: bytes, to host memory (#217).
     KV_RESPONSES = ("downgrade", "offload")
+    #: What a static engine does when an allocation fails (#218): None
+    #: raises OutOfMemory, B1; "restart" prefills its ids again in a cache a
+    #: tier lower, R1; "spill" copies the cache to the host and re-admits it
+    #: a tier lower, R2. Either then runs the failed step again.
+    KV_ON_OOM = (None, "restart", "spill")
 
     def __init__(self, model_dir: str | Path, *, verify: bool = True, kv_cache: str = "paged",
                  kv_tier: str = "FP16", kv_halves: str = "both",
@@ -885,7 +925,7 @@ class Engine:
                  kv_score_source: str = "semantic", kv_score_seed: int = 0,
                  kv_plan_budget_seconds: float = controller.DEFAULT_BUDGET_SECONDS,
                  kv_upgrade_cooldown_seconds: float = controller.DEFAULT_UPGRADE_COOLDOWN_SECONDS,
-                 kv_response: str = "downgrade",
+                 kv_response: str = "downgrade", kv_on_oom: str | None = None,
                  prefill_chunk: int | None = DEFAULT_PREFILL_CHUNK,
                  pressure_chunk_seconds: float = DEFAULT_PRESSURE_CHUNK_SECONDS):
         if kv_cache not in self.KV_CACHES:
@@ -897,6 +937,17 @@ class Engine:
         if pressure_chunk_seconds <= 0:
             raise ValueError(f"pressure_chunk_seconds must be positive, got "
                              f"{pressure_chunk_seconds}")
+        if kv_on_oom not in self.KV_ON_OOM:
+            raise ValueError(f"kv_on_oom is one of {self.KV_ON_OOM}, got {kv_on_oom!r}")
+        if kv_on_oom is not None:
+            if kv_adaptive:
+                raise ValueError("restarting on out of memory is a static engine's answer; "
+                                 "an adaptive one downgrades")
+            if kv_cache != "paged" or kv_halves != "both" or kv_tier_map is not None:
+                raise ValueError("restarting on out of memory remakes a paged cache of one "
+                                 "tier")
+            if kv_on_oom == "spill" and kv_tier != "FP16":
+                raise ValueError("a spill copies a cache of FP16 pages to the host")
         self.kv_cache = kv_cache
         self.kv_tier = kv_tier
         self.kv_halves = kv_halves
@@ -933,6 +984,10 @@ class Engine:
         #: What a pressure plan's pages are given (KV_RESPONSES): offloaded
         #: pages are never upgraded, nor brought back (#217).
         self.kv_response = kv_response
+        #: What a static engine does when an allocation fails (KV_ON_OOM).
+        self.kv_on_oom = kv_on_oom
+        #: Every time it did, in order (#218).
+        self.restarts: list[RestartRecord] = []
         #: Read what this process holds by the driver's account around every
         #: batch a plan applies; off, as each reading costs a millisecond.
         self.measure_plans = False
@@ -1370,7 +1425,20 @@ class Engine:
         at once. A step that fails reserves nothing (KVPages::reserve), so
         it can be run again. If the plan has nothing to downgrade, frees
         nothing, or the step fails again, the generation is exhausted. An
-        engine that does not adapt raises OutOfMemory, as it did."""
+        engine that does not adapt raises OutOfMemory, as it did, unless it
+        restarts (kv_on_oom, #218): then a step whose allocation fails is
+        answered by a cache a tier lower, and run again, until there is no
+        tier lower."""
+        if self.kv_on_oom is not None and isinstance(cache, model.PagedCache):
+            while True:
+                try:
+                    self._model.run(ws, cache, ids, captured)
+                except _microinfer.OutOfMemory as exc:
+                    self._restart(cache, exc, ws)
+                    continue
+                if cache.ids is not None:
+                    cache.ids.append(np.asarray(ids, np.int32))
+                return
         for attempt in range(2):
             try:
                 self._model.run(ws, cache, ids, captured)
@@ -1381,6 +1449,74 @@ class Engine:
                 if attempt == 1:
                     raise _Exhausted(f"{exc}, again after an emergency plan") from exc
                 self._emergency(cache, exc)
+
+    def _restart(self, cache: model.PagedCache, exc: Exception, ws: model.Workspace) -> None:
+        """Answer a failed allocation as R1 or R2 (#218): keep what the cache
+        holds, its ids or its rows copied to the host, free it, make it again
+        at the first of RESTART_TIERS below its own at which the whole
+        generation fits in what the driver then has free, the lowest if none
+        does, and prefill or re-admit what it held; a tier lower again if
+        that fails too. Raises `exc` with no tier lower. R1 prefills in
+        the failed step's workspace, `ws`, if that step was a prefill chunk."""
+        failed_at, began = time.monotonic(), time.perf_counter()
+        from_tier = cache.tier.name
+        lower = [t for t in RESTART_TIERS
+                 if self.KV_TIERS.index(t) > self.KV_TIERS.index(from_tier)]
+        if not lower:
+            raise exc
+        positions, freed = cache.length, cache.nbytes
+        spill_seconds = 0.0
+        if self.kv_on_oom == "spill":
+            keys, values = cache.spill()
+            spill_seconds = time.perf_counter() - began
+        else:
+            ids = (np.concatenate(cache.ids) if cache.ids else np.empty(0, np.int32))[:positions]
+        cache.free_pages()
+        free = self._free_bytes()
+        fits = [t for t in lower if paged_cache_bytes(self.config, cache.capacity, t) <= free]
+        tiers = lower[lower.index(fits[0]):] if fits else lower[-1:]
+        for i, tier in enumerate(tiers):
+            readmitting = time.perf_counter()
+            if cache.pages is not None:
+                cache.free_pages()
+            cache.remake(getattr(_microinfer.Tier, tier))
+            try:
+                if self.kv_on_oom == "spill":
+                    cache.readmit(keys, values)
+                else:
+                    self._prefill_again(cache, ids, ws)
+            except _microinfer.OutOfMemory:
+                if i == len(tiers) - 1:
+                    cache.free_pages()
+                    raise exc from None
+                continue
+            break
+        done = time.perf_counter()
+        self.restarts.append(RestartRecord(
+            self.kv_on_oom, str(exc), positions, from_tier, tier, failed_at, freed, free,
+            spill_seconds, done - readmitting, done - began))
+
+    def _prefill_again(self, cache: model.PagedCache, ids: np.ndarray,
+                        ws: model.Workspace) -> None:
+        """R1's prefill of the ids an empty cache held before (#218), with no
+        monitor between its chunks: in `ws`, a chunk of its rows at a time,
+        if it is a prefill's, the prefill that failed going on in it; else in
+        a workspace of its own, of the chunks a prefill takes, taken now
+        that the cache is freed."""
+        cache.ids = [ids]
+        if not len(ids):
+            return
+        if ws.rows > 1:
+            size = ws.rows
+        else:
+            size = len(ids) if self.prefill_chunk is None else min(self.prefill_chunk, len(ids))
+            ws = model.Workspace(self.config, rows=size)
+        for start in range(0, len(ids), size):
+            self._model.run(ws, cache, ids[start:start + size])
+
+    def _free_bytes(self) -> int:
+        """What the driver has free on the device now."""
+        return nvml.memory().free
 
     def _emergency(self, cache: model.PagedCache, exc: Exception) -> None:
         """Plan and apply every downgrade for no headroom, or offload in their
@@ -2071,6 +2207,13 @@ class Engine:
             return model.ContiguousCache(self.config, capacity)
         Tier = _microinfer.Tier
         tier = getattr(Tier, self.kv_tier)
+        if self.kv_on_oom is not None:
+            # Made again lower if it runs out (#218), for the whole generation.
+            cache = model.PagedCache(self.config, tier)
+            cache.capacity = capacity
+            if self.kv_on_oom == "restart":
+                cache.ids = []
+            return cache
         if self.kv_halves == "both":
             # An adaptive cache seals, so that any page can be downgraded, and
             # scores its pages when a plan reads the scorer's scores.

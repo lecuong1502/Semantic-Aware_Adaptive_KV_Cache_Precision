@@ -25,6 +25,11 @@ namespace microinfer
   {
     if (status == cudaErrorMemoryAllocation)
     {
+      // Not sticky, but recorded as the last error, which the next launch's
+      // check would read as its own (#218): an engine that goes on after
+      // running out would see its next kernel fail. Cleared here, as it is
+      // reported.
+      cudaGetLastError();
       throw OutOfMemory(std::string(what) +
                         " failed: " + cudaGetErrorString(status));
     }
