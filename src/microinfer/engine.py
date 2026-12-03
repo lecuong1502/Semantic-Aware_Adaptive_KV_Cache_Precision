@@ -394,7 +394,8 @@ class AppliedBatch:
 
 @dataclass
 class PlanRecord:
-    """A plan the engine made, downgrades, upgrades or evictions (#160),
+    """A plan the engine made, downgrades, upgrades, or evictions (#160) or
+    offloads (#217), its pages an EvictionPlan's,
     with the pressure event that caused it, and what became of it: the
     batches applied, the moves skipped (their page had moved since), and
     how it ended,
@@ -730,6 +731,19 @@ class Conversation:
         return engine._controlled_eviction(self._cache, ShareAsked(
             share, source, seed, self._probed_for(source, seed)))
 
+    def offload(self, share: float, *, source: str = "semantic", seed: int = 0) -> PlanRecord:
+        """Offload, between turns, the pages `evict` would evict, for the same
+        share's bytes (#217): ArkVale's and FlexGen's family, as a condition.
+        Each page is freed on the device, its memory back to the driver, and
+        read from then on at FP16 from its shadow in pinned host memory, over
+        PCIe (KVPages.offload): nothing is lost, and every later token reads
+        it across the link. None comes back to the device. `source` and
+        `seed` are as `plan`'s, and it needs the same engine and cache. The
+        offload's record, in the engine's `plans`."""
+        engine = self._controlled(source)
+        return engine._controlled_eviction(self._cache, ShareAsked(
+            share, source, seed, self._probed_for(source, seed)), offloads=True)
+
     def restore(self, *, source: str = "semantic", seed: int = 0) -> PlanRecord:
         """Restore, between turns, every page that holds a shadow to FP16,
         as upgrades do once pressure has passed (#155, ADR-0017): the
@@ -856,6 +870,10 @@ class Engine:
     #: Which halves of a page a quantised tier quantises. "both" is the tier;
     #: "keys" and "values" are a diagnostic that splits its cost (kv_pages.h).
     KV_HALVES = ("both", "keys", "values")
+    #: What an adaptive engine does with the pages a plan chooses: downgrade
+    #: them (ADR-0016), or offload those it would downgrade most, for its
+    #: bytes, to host memory (#217).
+    KV_RESPONSES = ("downgrade", "offload")
 
     def __init__(self, model_dir: str | Path, *, verify: bool = True, kv_cache: str = "paged",
                  kv_tier: str = "FP16", kv_halves: str = "both",
@@ -867,12 +885,15 @@ class Engine:
                  kv_score_source: str = "semantic", kv_score_seed: int = 0,
                  kv_plan_budget_seconds: float = controller.DEFAULT_BUDGET_SECONDS,
                  kv_upgrade_cooldown_seconds: float = controller.DEFAULT_UPGRADE_COOLDOWN_SECONDS,
+                 kv_response: str = "downgrade",
                  prefill_chunk: int | None = DEFAULT_PREFILL_CHUNK,
                  pressure_chunk_seconds: float = DEFAULT_PRESSURE_CHUNK_SECONDS):
         if kv_cache not in self.KV_CACHES:
             raise ValueError(f"kv_cache is one of {self.KV_CACHES}, got {kv_cache!r}")
         if prefill_chunk is not None and prefill_chunk < 1:
             raise ValueError(f"prefill_chunk must be positive or None, got {prefill_chunk}")
+        if kv_response not in self.KV_RESPONSES:
+            raise ValueError(f"kv_response is one of {self.KV_RESPONSES}, got {kv_response!r}")
         if pressure_chunk_seconds <= 0:
             raise ValueError(f"pressure_chunk_seconds must be positive, got "
                              f"{pressure_chunk_seconds}")
@@ -909,6 +930,9 @@ class Engine:
         self.kv_plan_budget_seconds = kv_plan_budget_seconds
         #: How long after the last downgrade an upgrade waits (#103, #106).
         self.kv_upgrade_cooldown_seconds = kv_upgrade_cooldown_seconds
+        #: What a pressure plan's pages are given (KV_RESPONSES): offloaded
+        #: pages are never upgraded, nor brought back (#217).
+        self.kv_response = kv_response
         #: Read what this process holds by the driver's account around every
         #: batch a plan applies; off, as each reading costs a millisecond.
         self.measure_plans = False
@@ -1359,20 +1383,24 @@ class Engine:
                 self._emergency(cache, exc)
 
     def _emergency(self, cache: model.PagedCache, exc: Exception) -> None:
-        """Plan and apply every downgrade for no headroom; raises _Exhausted
-        if that freed no cache memory, with why."""
+        """Plan and apply every downgrade for no headroom, or offload in their
+        stead (#217); raises _Exhausted if that freed no cache memory, with
+        why."""
         started = time.perf_counter()
         if self._pending is not None:
             self._pending.ended, self._pending = "replaced", None
         self._recent_moves.clear()
-        before = cache.nbytes
+        before, made = cache.nbytes, len(self.plans)
         entry = self._make_plan(cache, self._last_pressure, 0, started, emergency=str(exc))
-        if entry is None:
-            raise _Exhausted(f"{exc}; nothing to downgrade") from exc
-        self._pending, self._cursor = entry, 0
-        self._apply(cache, started, True, self._own_bytes())
-        if self._pending is not None:  # only a RED plan is applied at once
-            raise RuntimeError(f"an emergency plan was left part done: {entry.ended}")
+        # None, and recorded applied, is a plan offloaded already (#217).
+        if entry is None and (len(self.plans) == made or self.plans[-1].ended != "applied"):
+            raise _Exhausted(f"{exc}; nothing to {self.kv_response}") from exc
+        if entry is not None:
+            self._pending, self._cursor = entry, 0
+            self._apply(cache, started, True, self._own_bytes())
+            if self._pending is not None:  # only a RED plan is applied at once
+                raise RuntimeError(f"an emergency plan was left part done: {entry.ended}")
+        entry = self.plans[-1]
         if cache.nbytes >= before:
             raise _Exhausted(f"{exc}; the emergency plan freed nothing ({entry.ended})") from exc
 
@@ -1615,15 +1643,17 @@ class Engine:
         return tiers, target, plan
 
     def _share_controlled(self, cache: model.PagedCache, entry: PlanRecord, tiers: np.ndarray,
-                          asked: ShareAsked, *, evicts: bool = False) -> dict:
-        """A controlled plan's or eviction's `controlled` fields: what it
-        reclaimed from `tiers`, the cache's before it, against its target."""
+                          asked: ShareAsked, *, evicts: bool = False,
+                          offloads: bool = False) -> dict:
+        """A controlled plan's, eviction's or offload's `controlled` fields:
+        what it reclaimed from `tiers`, the cache's before it, against its
+        target."""
         page_bytes = self.page_bytes
         reclaimed = controller.bytes_given_back(tiers, cache.pages.page_tiers(), page_bytes)
         target = entry.plan.target_bytes
         source = asked.source
         return {"source": source, "seed": asked.seed if source in SEEDED else None,
-                "share": asked.share, "evicts": evicts,
+                "share": asked.share, "evicts": evicts, "offloads": offloads,
                 "target_bytes": target, "reclaimed_bytes": reclaimed,
                 "target_met": entry.ended == "applied" and reclaimed >= target,
                 **self._effective_bits(cache, page_bytes, controller.DEFAULT_RECENCY_FLOOR)}
@@ -1647,26 +1677,36 @@ class Engine:
         entry.controlled = self._share_controlled(cache, entry, tiers, asked)
         return entry
 
-    def _controlled_eviction(self, cache: model.PagedCache, asked: ShareAsked) -> PlanRecord:
-        """Conversation.evict: the pages the share's controlled plan would
-        downgrade most, evicted at once in the plan's stead
-        (controller.eviction_plan), recorded as a controlled plan is, its
-        eviction in one batch."""
+    def _controlled_eviction(self, cache: model.PagedCache, asked: ShareAsked, *,
+                             offloads: bool = False) -> PlanRecord:
+        """Conversation.evict, or with `offloads` Conversation.offload: the
+        pages the share's controlled plan would downgrade most, evicted or
+        offloaded at once in the plan's stead (controller.eviction_plan),
+        recorded as a controlled plan is, in one batch."""
         own_before = self._own_bytes()
         started = time.perf_counter()
         tiers, target, plan = self._share_plan(cache, asked)
         eviction = controller.eviction_plan(target, plan, tiers, self.page_bytes)
         entry = self._controlled_record(cache, eviction, asked.source, started)
         self._pending = None  # the record replaced any plan in hand
+        self._release(cache, entry, started, own_before, offloads=offloads)
+        entry.controlled = self._share_controlled(cache, entry, tiers, asked,
+                                                  evicts=not offloads, offloads=offloads)
+        return entry
+
+    def _release(self, cache: model.PagedCache, entry: PlanRecord, started: float,
+                 own_before: int | None, *, offloads: bool) -> None:
+        """Evict, or offload, every page of `entry`'s EvictionPlan, in one
+        batch, which the record is given, and mark it applied. Neither
+        allocates, so neither fails for want of memory."""
         pages, cache_before = cache.pages, cache.nbytes
-        for layer, page in zip(eviction.layers.tolist(), eviction.pages.tolist()):
-            pages.evict(layer, page)
-        entry.batches.append(AppliedBatch(0, len(eviction), time.perf_counter() - started,
+        release = pages.offload if offloads else pages.evict
+        for layer, page in zip(entry.plan.layers.tolist(), entry.plan.pages.tolist()):
+            release(layer, page)
+        entry.batches.append(AppliedBatch(0, len(entry.plan), time.perf_counter() - started,
                                           cache_before, cache.nbytes, own_before,
                                           self._own_bytes(), time.monotonic()))
         entry.ended = "applied"
-        entry.controlled = self._share_controlled(cache, entry, tiers, asked, evicts=True)
-        return entry
 
     def _controlled_restore(self, cache: model.PagedCache, source: str, seed: int,
                             probed: np.ndarray | None) -> PlanRecord:
@@ -1721,13 +1761,15 @@ class Engine:
     def held_bits(self) -> dict | None:
         """While a generation holds a paged cache, as it does when it calls
         its `report`: the cache's effective bits, as Conversation.effective_bits
-        gives them, and its (layer, page)s below FP16 (#155); None otherwise."""
+        gives them, its (layer, page)s below FP16 (#155), and those offloaded
+        (#217); None otherwise."""
         cache = self._cache
         if not isinstance(cache, model.PagedCache):
             return None
+        tiers = cache.pages.page_tiers()
         return {**self._bits_held(cache),
-                "pages_below_fp16": int(np.isin(cache.pages.page_tiers(),
-                                                range(FP16 + 1, controller.EVICTED)).sum())}
+                "pages_below_fp16": int(np.isin(tiers, range(FP16 + 1, controller.EVICTED)).sum()),
+                "pages_offloaded": int((tiers == controller.OFFLOADED).sum())}
 
     def _bits_held(self, cache: model.PagedCache) -> dict:
         """_effective_bits of what `cache` holds now, outside the default
@@ -1776,7 +1818,10 @@ class Engine:
         """A plan for this headroom, recorded with the event it answers, or
         the error an emergency plan answers; None if it has nothing to do,
         recorded as applied, unless it was made because pressure persisted,
-        when nothing is recorded."""
+        when nothing is recorded. An engine whose response is to offload
+        (#217) offloads the pages the plan would downgrade most for its
+        bytes, as Conversation.offload does, and gives None: what it does is
+        done, recorded as applied."""
         self._planned_pages = cache.pages.pages_per_layer
         pages = cache.pages
         tiers, scores = self._tiers_and_scores(cache, self.kv_score_source, self.kv_score_seed)
@@ -1796,6 +1841,13 @@ class Engine:
         self.plans.append(entry)
         if len(plan) == 0:
             entry.ended = "nothing to downgrade" if emergency else "applied"
+            return None
+        if self.kv_response == "offload":
+            # Its pages offloaded in its stead, at once and for its bytes:
+            # nothing is left in hand.
+            entry.plan = controller.eviction_plan(plan.target_bytes, plan, tiers, page_bytes)
+            self._release(cache, entry, started, self._own_bytes(), offloads=True)
+            self.last_downgrade_seconds = time.monotonic()
             return None
         self._recent_moves.append(float(plan.seconds.max()))  # until one is timed
         return entry

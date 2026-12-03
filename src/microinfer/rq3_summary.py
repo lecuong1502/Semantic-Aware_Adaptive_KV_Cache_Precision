@@ -67,6 +67,8 @@ ABLATION_SUMMARY_KIND = "rq3-ablation-summary"
 #: The needle's eviction summary and the anchor-fact dialogue's, the `task`
 #: of its config telling them apart (#160).
 EVICTION_SUMMARY_KIND = "rq3-eviction-summary"
+#: The needle's offload summary (#217).
+OFFLOAD_SUMMARY_KIND = "rq3-offload-summary"
 
 
 def mcnemar(only_a: int, only_b: int) -> float:
@@ -142,10 +144,11 @@ def _conditions(experiment: str, latest: dict[tuple[str, str, str], dict],
 
 
 def _pool(entries: Sequence[dict], model: str, needle_seed: int, haystack_tokens: int,
-          plan_seed: int, kept: list[str], *,
-          screened_fp16: bool = True) -> dict[tuple[str, str, str], dict]:
+          plan_seed: int, kept: list[str], *, screened_fp16: bool = True,
+          no_plan: bool = False) -> dict[tuple[str, str, str], dict]:
     """The latest pooled run of each (sample, experiment, condition): FP16's
-    screening's, if `screened_fp16`, and no other condition's."""
+    screening's, if `screened_fp16`, and no other condition's; NO_PLAN's
+    check only if `no_plan`."""
     latest = {}
     for e in entries:
         if e["kind"] != "rq3-needle" or e["model"] != model:
@@ -155,7 +158,7 @@ def _pool(entries: Sequence[dict], model: str, needle_seed: int, haystack_tokens
         if (config["needle_seed"] == needle_seed
                 and config["haystack_tokens"] == haystack_tokens
                 and config["plan_seed"] == plan_seed and config["sample_id"] in kept
-                and name != rq3.NO_PLAN.name
+                and (no_plan or name != rq3.NO_PLAN.name)
                 and bool(config.get("screening")) == (screened_fp16 and name == "fp16")):
             latest[(config["sample_id"], config["experiment"], name)] = e
     return latest
@@ -479,6 +482,94 @@ def summarise_evictions(entries: Sequence[dict], model: str, needle_seed: int,
                                   for name in EVICTION_NAMES},
             "screening": screening["sha256"],
             "entries": [e["sha256"] for name in EVICTION_NAMES for e in runs[name]]}
+
+
+#: The conditions an offload summary pools (#217): the cache with nothing
+#: moved, NO_PLAN's, which an offload's answers are to equal, and each
+#: level's semantic source and offload there, at the same bytes.
+OFFLOADED_FROM = tuple(rq3.source_condition("semantic", c.share).name for c in rq3.OFFLOADS)
+OFFLOAD_NAMES = (rq3.NO_PLAN.name, *OFFLOADED_FROM, *rq3.OFFLOAD_CONDITIONS)
+
+
+def offloads(runs: dict[str, list[dict]], rng: np.random.Generator) -> dict:
+    """At each level, offload (#217) against the semantic source there and
+    against the cache with nothing moved, on the same samples, from each
+    condition's runs in `runs`, by name: offload and semantic each held
+    (held_at), the samples only each answered, McNemar's exact test on
+    them, offload's change in accuracy from semantic with its bootstrap
+    interval; the cache with nothing moved, its accuracy; and how many of
+    offload's answers are, token for token, that cache's."""
+    right = {name: outcomes(runs[name]) for name in OFFLOAD_NAMES}
+    nothing = runs[rq3.NO_PLAN.name]
+    out = {}
+    for cond in rq3.OFFLOADS:
+        against = rq3.source_condition("semantic", cond.share).name
+        pair = paired(right[cond.name], right[against], rng, named=("offload", "semantic"))
+        same = sum(a["results"]["answer_tokens"] == b["results"]["answer_tokens"]
+                   for a, b in zip(runs[cond.name], nothing))
+        out[level_name(cond.share)] = {
+            "offload": {"name": cond.name, **held_at(runs[cond.name], right[cond.name], rng)},
+            "semantic": {"name": against, **held_at(runs[against], right[against], rng)},
+            "nothing_moved": {"name": rq3.NO_PLAN.name,
+                              **proportion(right[rq3.NO_PLAN.name], rng)},
+            "answers_as_nothing_moved": int(same),
+            "change": pair.pop("difference"),
+            "change_bootstrap_95": pair.pop("difference_bootstrap_95"), **pair}
+    return out
+
+
+def offload_table(levels: dict) -> str:
+    """`offloads`' levels as a markdown table (#217)."""
+    rows = ["| Level | Offload | Semantic | Nothing moved | Offload's answers as nothing "
+            "moved's | Change from semantic, bootstrap 95% | Only offload | Only semantic "
+            "| McNemar p | Device bits, offload / semantic "
+            "| Bytes reclaimed, offload / semantic (MiB) | Short plans |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for level, x in levels.items():
+        o, m, n = x["offload"], x["semantic"], x["nothing_moved"]
+        low, high = x["change_bootstrap_95"]
+        rows.append(f"| {level} | {o['correct']}/{o['n']} | {m['correct']}/{m['n']} "
+                    f"| {n['correct']}/{n['n']} | {x['answers_as_nothing_moved']}/{o['n']} "
+                    f"| {x['change']:+.2f} [{low:.2f}, {high:.2f}] | {x['offload_only']} "
+                    f"| {x['semantic_only']} | {x['mcnemar_p']:.3g} "
+                    f"| {o['effective_bits']:.2f} / {m['effective_bits']:.2f} "
+                    f"| {o['reclaimed_bytes'] / 2**20:.1f} / {m['reclaimed_bytes'] / 2**20:.1f} "
+                    f"| {o['short']} / {m['short']} |")
+    return "\n".join(rows)
+
+
+def summarise_offloads(entries: Sequence[dict], model: str, needle_seed: int,
+                       haystack_tokens: int, *, plan_seed: int = 0) -> dict:
+    """Offload on the screened needle set of `haystack_tokens` (#217),
+    question-blind, against the semantic source at each level and the
+    cache with nothing moved (offloads): the latest run of each sample
+    under each, with each condition's accuracy by depth and where its
+    needles' pages were held, or whether they were offloaded. A ValueError
+    names what is missing."""
+    screening = rq3.last_screening(entries, model, needle_seed, haystack_tokens)
+    kept = screening["results"]["kept"]
+    latest = _pool(entries, model, needle_seed, haystack_tokens, plan_seed, kept,
+                   no_plan=True)
+    missing = [(s, name) for name in OFFLOAD_NAMES for s in kept
+               if (s, CLOSING_EXPERIMENT, name) not in latest]
+    if missing:
+        raise ValueError(f"no run of {len(missing)} samples' conditions, such as "
+                         f"{missing[:3]}; run tools/rq3.py --offloads for them")
+    runs = {name: [latest[(s, CLOSING_EXPERIMENT, name)] for s in kept]
+            for name in OFFLOAD_NAMES}
+    rng = np.random.default_rng(SEED)
+    levels = offloads(runs, rng)
+    return {"model": model, "needle_seed": needle_seed, "haystack_tokens": haystack_tokens,
+            "plan_seed": plan_seed, "experiment": CLOSING_EXPERIMENT,
+            "samples": len(kept), "significance": SIGNIFICANCE,
+            "bootstrap": {"resamples": RESAMPLES, "seed": SEED}, "levels": levels,
+            "depths": [_depth_name(d) for d in needles.DEPTHS],
+            "by_depth": {name: by_depth(runs[name], outcomes(runs[name]), rng)
+                         for name in OFFLOAD_NAMES},
+            "needle_page_tiers": {name: pooled_tiers(runs[name], "needle_page_tiers")
+                                  for name in OFFLOAD_NAMES},
+            "screening": screening["sha256"],
+            "entries": [e["sha256"] for name in OFFLOAD_NAMES for e in runs[name]]}
 
 
 def _mean(runs: list[dict], key: str) -> float:

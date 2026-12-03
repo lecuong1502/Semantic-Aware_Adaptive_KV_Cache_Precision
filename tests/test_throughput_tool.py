@@ -63,3 +63,34 @@ def test_decode_is_timed_by_its_steps_run_by_run(monkeypatch):
     got = tool.decode_runs(Engine(), [1, 2], repeat=3, warmup=0)
     assert got["runs_tokens_per_second"] == [2.0, 4.0, 1.0]
     assert got["tokens_per_second"] == 2.0 and got["steps_timed"] == [2, 2, 2]
+
+
+@pytest.mark.slow
+def test_decode_after_each_conditions_plan_is_timed_and_logged(tmp_path, monkeypatch):
+    """--conditions: for a prompt, decode after nothing moved and after an
+    offload at 80%, each from one scored snapshot, logged with its plan,
+    its tiers' shares, offloaded pages among them, and the PCIe link; a
+    condition that cannot start from the snapshot is refused (#217)."""
+    log = tmp_path / "benchmark.jsonl"
+    real = tool.benchlog.environment  # this test runs on a tree being changed
+    monkeypatch.setattr(tool.benchlog, "environment",
+                        lambda log=tool.benchlog.DEFAULT_LOG: {**real(log), "git_dirty": False})
+    argv = ["--model", SMALL, "--lengths", "1024", "--repeat", "2", "--warmup", "0",
+            "--issue", "217", "--log", str(log)]
+    require_model(SMALL)
+    with pytest.raises(SystemExit):
+        tool.main([*argv, "--conditions", "static-int4"])
+    with pytest.raises(SystemExit):
+        tool.main([*argv, "--conditions", "no-plan", "--monitor"])
+    assert tool.main([*argv, "--conditions", "no-plan", "offload-80"]) == 0
+    entries = [e for e in tool.benchlog.read(log) if e["kind"] == "decode-throughput"]
+    assert [e["config"]["condition"]["name"] for e in entries] == ["no-plan", "offload-80"]
+    nothing, offload = (e["results"] for e in entries)
+    assert nothing["plan"] is None and nothing["tier_shares"] == {"FP16": 1.0}
+    assert offload["plan"]["offloads"] and offload["plan"]["target_met"]
+    assert 0.5 < entries[1]["precision_tiers"]["offloaded"] < 1
+    assert all(len(r["runs_tokens_per_second"]) == 2 and r["tokens_per_second"] > 0
+               for r in (nothing, offload))
+    assert set(entries[0]["config"]["pcie_link"]) == {"generation", "width", "max_generation",
+                                                      "max_width"}
+    assert entries[0]["context_length"] == 1024 + tool.SCORED_STEPS + tool.DECODE_STEPS

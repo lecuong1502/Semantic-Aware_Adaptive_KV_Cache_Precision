@@ -16,7 +16,12 @@ how the cache is held:
 - **eviction at a level** (#160), H2O's family, a condition that does not
   hold the closing: the pages the semantic source's plan at that level
   would downgrade most are evicted instead, for the same bytes
-  (`EVICTIONS`, Conversation.evict).
+  (`EVICTIONS`, Conversation.evict);
+- **offload at a level** (#217), ArkVale's and FlexGen's family, the
+  lossless alternative: the same pages as eviction's are offloaded to
+  pinned host memory instead, and read there at FP16 over PCIe, for the
+  same bytes (`OFFLOADS`, Conversation.offload). Its answers are the
+  answers with nothing moved, NO_PLAN's; what it costs is decode time.
 
 An **experiment** is when the plan is made:
 - **question-blind**, the primary: turn 1, the document and a general
@@ -114,6 +119,8 @@ class Condition:
     ablates: str | None = None
     #: Whether the source's plan is evicted rather than applied (#160).
     evicts: bool = False
+    #: Whether the pages eviction would take are offloaded instead (#217).
+    offloads: bool = False
 
     def __post_init__(self):
         if self.source is not None:
@@ -148,6 +155,11 @@ LEVELS = sorted({c.share for c in CONDITIONS if c.share is not None})
 EVICTIONS = tuple(Condition(f"evict-{round(share * 100)}", source="semantic", share=share,
                             evicts=True) for share in LEVELS)
 EVICTION_CONDITIONS = tuple(c.name for c in EVICTIONS)
+#: Offload at each level (#217), against the semantic source there and the
+#: cache with nothing moved.
+OFFLOADS = tuple(Condition(f"offload-{round(share * 100)}", source="semantic", share=share,
+                           offloads=True) for share in LEVELS)
+OFFLOAD_CONDITIONS = tuple(c.name for c in OFFLOADS)
 #: ZipCache's normalised attention as a source at each level (#210), apart
 #: from CONDITIONS, which ADR-0017 fixed: a summary of runs logged before it
 #: pools it only once it has runs.
@@ -219,11 +231,12 @@ ABLATED_FROM = tuple(dict.fromkeys(measured_against(c).name for c in ablations((
 
 
 def condition(name: str) -> Condition:
-    for c in (*WITH_ZIPCACHE, *EVICTIONS, NO_PLAN):
+    for c in (*WITH_ZIPCACHE, *EVICTIONS, *OFFLOADS, NO_PLAN):
         if c.name == name:
             return c
     raise ValueError(f"no condition {name!r}; ADR-0017's are {[c.name for c in CONDITIONS]}, "
-                     f"eviction's {list(EVICTION_CONDITIONS)}, ZipCache's "
+                     f"eviction's {list(EVICTION_CONDITIONS)}, offload's "
+                     f"{list(OFFLOAD_CONDITIONS)}, ZipCache's "
                      f"{list(ZIPCACHE_CONDITIONS)}, and {NO_PLAN.name!r} the check")
 
 
@@ -446,19 +459,20 @@ class Planned:
 
 def page_tiers(tiers: np.ndarray, pages: tuple[int, int]) -> dict[str, int]:
     """The tiers of every (layer, page) of `pages`, first and last, in
-    `tiers`, indices into controller.PLACES, by count, evicted pages too."""
+    `tiers`, indices into controller.PLACES, by count, evicted and
+    offloaded pages too."""
     first, last = pages
     counts = Counter(controller.PLACES[t] for t in tiers[:, first:last + 1].ravel())
     return dict(sorted(counts.items()))
 
 
 def plan_at(chat, cond: Condition, seed: int) -> Planned:
-    """`cond`'s controlled plan applied, or evicted, if it makes one, and
-    what the cache then holds."""
+    """`cond`'s controlled plan applied, or evicted, or offloaded, if it
+    makes one, and what the cache then holds."""
     positions = chat.positions
     record = None
     if cond.source is not None:
-        act = chat.evict if cond.evicts else chat.plan
+        act = chat.offload if cond.offloads else chat.evict if cond.evicts else chat.plan
         record = act(cond.share, source=cond.source, seed=seed)
     return Planned(positions, record, chat.effective_bits(), chat.tiers())
 
@@ -479,7 +493,7 @@ def plan_summary(record) -> dict | None:
 
 def tier_shares(tiers: np.ndarray) -> dict[str, float]:
     """Each tier's share of `tiers`, indices into controller.PLACES, and
-    evicted pages' (#160)."""
+    evicted pages' (#160) and offloaded ones' (#217)."""
     counts = Counter(controller.PLACES[t] for t in tiers.ravel())
     return {t: counts[t] / tiers.size for t in controller.PLACES if counts[t]}
 

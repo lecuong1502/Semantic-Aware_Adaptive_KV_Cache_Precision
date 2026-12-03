@@ -68,6 +68,9 @@ def _declare(lib) -> None:
     lib.nvmlSystemGetProcessName.argtypes = [ctypes.c_uint, ctypes.c_char_p, ctypes.c_uint]
     lib.nvmlDeviceGetPerformanceState.argtypes = [handle, uint_p]
     lib.nvmlDeviceGetClockInfo.argtypes = [handle, ctypes.c_uint, uint_p]
+    for query in (lib.nvmlDeviceGetCurrPcieLinkGeneration, lib.nvmlDeviceGetCurrPcieLinkWidth,
+                  lib.nvmlDeviceGetMaxPcieLinkGeneration, lib.nvmlDeviceGetMaxPcieLinkWidth):
+        query.argtypes = [handle, uint_p]
     for query in (lib.nvmlDeviceGetComputeRunningProcesses_v3,
                   lib.nvmlDeviceGetGraphicsRunningProcesses_v3):
         query.argtypes = [handle, uint_p, ctypes.POINTER(_ProcessInfo)]
@@ -127,6 +130,28 @@ def clocks() -> dict[str, int | None]:
             continue
         _check(status, "nvmlDeviceGetClockInfo")
         found[domain] = int(mhz.value)
+    return found
+
+
+def pcie_link() -> dict[str, int | None]:
+    """The GPU's PCIe link, its generation and its width in lanes, as it is
+    now and at most: what an offloaded page is read across (#217). A link
+    idle between reads may report a lower generation now than it reaches
+    under load. None for a figure the GPU does not report."""
+    lib, handle = _device()
+    queries = {"generation": lib.nvmlDeviceGetCurrPcieLinkGeneration,
+               "width": lib.nvmlDeviceGetCurrPcieLinkWidth,
+               "max_generation": lib.nvmlDeviceGetMaxPcieLinkGeneration,
+               "max_width": lib.nvmlDeviceGetMaxPcieLinkWidth}
+    found: dict[str, int | None] = {}
+    for name, query in queries.items():
+        value = ctypes.c_uint()
+        status = query(handle, ctypes.byref(value))
+        if status == _NOT_SUPPORTED:
+            found[name] = None
+            continue
+        _check(status, name)
+        found[name] = int(value.value)
     return found
 
 

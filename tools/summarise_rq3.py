@@ -29,6 +29,15 @@ entry: eviction against the semantic source at each level, by McNemar's
 test, at the same bytes, and each condition by depth.
 
     .venv/bin/python tools/summarise_rq3.py --issue 160 --evictions
+
+With --offloads, offload at each level instead (#217,
+rq3_summary.summarise_offloads), logged as an "rq3-offload-summary" entry:
+offload against the semantic source at each level, at the same bytes, and
+against the cache with nothing moved, whose answers offload's are to equal
+token for token; --haystack-tokens names the screened set.
+
+    .venv/bin/python tools/summarise_rq3.py --issue 217 --offloads
+    .venv/bin/python tools/summarise_rq3.py --issue 217 --offloads --haystack-tokens 32256
 """
 
 from __future__ import annotations
@@ -74,6 +83,8 @@ def main(argv: list[str]) -> int:
                                         help="ADR-0018's quality ablations (#158)")
     summaries_of_their_own.add_argument("--evictions", action="store_true",
                                         help="eviction at each level (#160)")
+    summaries_of_their_own.add_argument("--offloads", action="store_true",
+                                        help="offload at each level (#217)")
     parser.add_argument("--log", type=Path, default=benchlog.DEFAULT_LOG)
     args = parser.parse_args(argv)
     if benchlog.environment(args.log)["git_dirty"]:
@@ -87,6 +98,8 @@ def main(argv: list[str]) -> int:
         return ablations(parser, args)
     if args.evictions:
         return eviction_summary(parser, args)
+    if args.offloads:
+        return offload_summary(parser, args)
     try:
         summary = rq3_summary.summarise(benchlog.read(args.log), args.model, args.needle_seed,
                                         args.haystack_tokens, plan_seed=args.plan_seed,
@@ -196,6 +209,32 @@ def eviction_summary(parser: argparse.ArgumentParser, args: argparse.Namespace) 
     table(["Condition", *summary["depths"], "Needle pages evicted"],
           [[name, *(f"{d['correct']}/{d['n']}" for d in by_depth.values()),
             f"{summary['needle_page_tiers'][name].get(benchlog.EVICTED, 0):.0%}"]
+           for name, by_depth in summary["by_depth"].items()])
+    return 0
+
+
+def offload_summary(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Log and print offload's summary on the needle set (#217)."""
+    try:
+        summary = rq3_summary.summarise_offloads(benchlog.read(args.log), args.model,
+                                                 args.needle_seed, args.haystack_tokens,
+                                                 plan_seed=args.plan_seed)
+    except ValueError as exc:
+        parser.error(str(exc))
+    benchlog.append(rq3_summary.OFFLOAD_SUMMARY_KIND, model=args.model, context_length=None,
+                    precision_tiers=None,
+                    config={"issue": args.issue, "task": "needle",
+                            "needle_seed": args.needle_seed,
+                            "haystack_tokens": args.haystack_tokens,
+                            "plan_seed": args.plan_seed, "experiments": [summary["experiment"]]},
+                    results=summary, log=args.log)
+    print(f"\n### Offload on the needle set of {args.haystack_tokens} tokens, "
+          f"{summary['experiment']}\n")
+    print(rq3_summary.offload_table(summary["levels"]))
+    print()
+    table(["Condition", *summary["depths"], "Needle pages offloaded"],
+          [[name, *(f"{d['correct']}/{d['n']}" for d in by_depth.values()),
+            f"{summary['needle_page_tiers'][name].get(benchlog.OFFLOADED, 0):.0%}"]
            for name, by_depth in summary["by_depth"].items()])
     return 0
 
