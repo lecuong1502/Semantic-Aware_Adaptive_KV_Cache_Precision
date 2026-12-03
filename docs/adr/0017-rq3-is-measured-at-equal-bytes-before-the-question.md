@@ -772,3 +772,42 @@ memory and fetch them back; FlexGen places them there statically.
   #216, question-blind. Nothing moved, the semantic source at both levels
   and offload at both are run beside each other at one code
   (`tools/rq3.py --offloads`, `tools/summarise_rq3.py --offloads`).
+
+### As measured (#217)
+
+Every run was logged at one code, the commit b879058 and the log-only
+commits after it. Both summaries pool one commit each, checked before a
+table was filled.
+
+| Summary | Entry |
+|---|---|
+| Needles 8K, nothing moved, semantic and offload | `rq3-offload-summary` `71da5323` |
+| Needles 32K, the same | `rq3-offload-summary` `38118f78` |
+| Decode after each plan, 8K and 32K | `decode-throughput` `d787b146` to `ca236510` |
+
+- **Quality.** Offload answered all 50 needles at 70% and 80%, at 8K and
+  at 32K, and every one of its 200 answers was the cache's with nothing
+  moved, token for token. The semantic source, run beside it, answered 50
+  and 48 at 8K and 50 and 50 at 32K, as at #216. At 8K and 80% the two
+  samples semantic missed were offload's alone (McNemar's p = 0.5). The
+  bits held on the device were the semantic source's to the second
+  decimal: 4.98 and 3.40 at 8K, 4.84 and 3.25 at 32K. No plan fell short.
+- **Speed.** Decode after the plan, the median of five runs of 31 timed
+  steps, the link at PCIe 4.0 x8 (tokens/s):
+
+  | Condition | 8K, 70% / 80% | 32K, 70% / 80% |
+  |---|---|---|
+  | Nothing moved | 40.7 | 23.5 |
+  | Semantic, downgrading | 39.4 / 39.8 | 22.7 / 23.2 |
+  | Offload | 25.7 / 23.0 | 9.9 / 9.0 |
+
+  Downgrading cost 1.5–4%. Offload cost 37% and 43% at 8K, 58% and 62% at
+  32K. Each step read 154, 176, 624 and 713 MiB across the link. The
+  time each token added puts the link at 10–11 GB/s, about two thirds of
+  PCIe 4.0 x8's 15.8 GB/s.
+- **Where each wins.** Offload's cost grows with the bytes offloaded, so
+  with the context. A downgrade's does not. Offload wins where an answer
+  rests on pages a downgrade would damage and little is left to decode.
+  Downgrading wins where much is left to decode, at a loss the graded
+  measures put at a KL of 0.028 at 80%. Host memory does not choose
+  between them, since both keep every moved page's shadow there.

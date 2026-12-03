@@ -704,7 +704,10 @@ same bits, and no needle-set plan fell short. A static condition holds the whole
 cache at its tier. Every row was run at one commit (\texttt{rq3-summary}
 \texttt{5cac8cf7} and \texttt{9de9c876}, \texttt{anchor-summary}
 \texttt{56ede328}, \texttt{continuation-summary} \texttt{f833a377}, eviction
-\texttt{09e56353}, \texttt{ac65e0d3} and \texttt{2f484275}).}
+\texttt{09e56353}, \texttt{ac65e0d3} and \texttt{2f484275}), offload at a later
+one with FP16 and semantic again, which answered as before
+(\texttt{rq3-offload-summary} \texttt{71da5323} and \texttt{38118f78}); its
+bits count a page in host memory as none.}
 \label{tab:rq3}
 \centering
 \small
@@ -722,6 +725,7 @@ Random & 3.40 & 50 & 48 & 47 & 87.6 & 0.083 \\
 Semantic & 3.40 & 48 & 50 & 48 & 93.6 & 0.028 \\
 ZipCache & 3.40 & 48 & 49 & 49 & 92.7 & 0.035 \\
 Eviction & 3.40 & 16 & 11 & 16 & -- & -- \\
+Offload & 3.40 & 50 & 50 & -- & -- & -- \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -842,6 +846,23 @@ variable tracking, whose pages the plan held high; on Llama-3.2-1B there it was
 not told apart from semantic (37 against 30 at 80\%, $p = 0.17$). In the dialogue at 80\% eviction kept the
 facts of the last two turns and lost most stated three or more turns back.
 
+\textbf{Offloading keeps everything, at the link's price.} Freeing the pages
+eviction takes, for the same bytes, and reading them at FP16 from pinned host
+memory every step, answered all 50 needles at both levels and lengths, every
+answer FP16's token for token; semantic, run beside it, answered 48 and 50 at
+80\% ($p = 0.5$). Its attention is FP16's to the bit, so it loses nothing on
+any task. It pays in time: after the plan it decoded 25.7 and 23.0 tokens/s at
+8K at 70\% and 80\%, against 40.7 with nothing moved and 39.4 and 39.8
+downgraded, and 9.9 and 9.0 at 32K, against 23.5, 22.7 and 23.2
+(Appendix~\ref{app:moves}): every step carries the 154--713\,MiB offloaded
+across a PCIe 4.0 x8 link at 10--11\,GB/s, a cost that grows with the
+context, where downgrading costs 1.5--4\%. An engine that offloads instead of
+downgrading also completed S5, but in 44.5\,s from the take, against 14.8\,s,
+decoding at 6.0 tokens/s against 21.6 (Appendix~\ref{app:survival}). Offload
+wins where an answer rests on pages a downgrade would damage and little is
+left to decode; downgrading wins where much is, at a loss the graded measures
+put at a KL of 0.028 at 80\%.
+
 \textbf{Recovery and ablations.} After pressure passes, restoring every page
 from its shadow took at most 0.23\,s at 8K positions; a third turn then answered
 50 of 50 needles under semantic, both of its turn-2 misses recovered
@@ -899,7 +920,8 @@ answered more at 80\% at both lengths, chiefly where the answer stands apart
 from its context, and fewer at 70\% where needle-shaped fillers hide it, a loss
 ZipCache's score, at the cost of a pass over the prompt, did not have. Which score
 orders the pages is a choice the mechanism leaves open. At 80\% reversible
-degradation kept three times the answers of eviction.
+degradation kept three times the answers of eviction; offloading the same pages
+kept every answer, and lost 37--62\% of the decode speed.
 
 % =====================================================================
 \section{Limitations}
@@ -916,7 +938,8 @@ within tens of MiB. \textbf{Rate.} RQ1 characterises the size and speed of
 contention, not how often it occurs over a working day. \textbf{Few runs.}
 Survival is five runs a cell in four scenarios and one in the step and the
 release, which bound a rate only loosely and cannot tell the score sources
-apart; an adaptive engine also decoded more slowly in the matrix than a static
+apart; offloaded pages do not return to the device here, so offload ran the step
+alone; an adaptive engine also decoded more slowly in the matrix than a static
 one, even with its cache at FP16, and so met more of a schedule.
 \textbf{An external engine in part.} llama.cpp ran two scenarios, loaded before
 contention came; its loading under contention and its quality at q8\_0 and q4\_0
@@ -1044,7 +1067,8 @@ that leaves the original's headroom.
 \section{The Survival Experiment}
 \label{app:survival}
 
-Table~\ref{tab:survival} gives the two runs of the survival experiment, and
+Table~\ref{tab:survival} gives the two runs of the survival experiment and a
+third, later, of the adaptive engine offloading instead of downgrading, and
 Table~\ref{tab:prefill} the time from a pressure event during prefill to its plan
 under three rules for sizing chunks (Section~\ref{sec:survival}). They were run
 on the survival matrix's engine code, at an earlier commit; the matrix's own
@@ -1083,24 +1107,26 @@ Adaptive, semantic & 12.34 & 57\% & 0.036 & 96.2 \\
 
 \begin{table}[!ht]
 \caption{The survival experiment at 32K positions (\texttt{survival} entries
-\texttt{15927e16} and \texttt{ad920f4f}). The static engine runs out of memory;
-the adaptive one (semantic) completes, and the driver sees every byte it
-returns.}
+\texttt{15927e16}, \texttt{ad920f4f} and \texttt{5c0c75a6}). The static engine
+runs out of memory; the adaptive one (semantic) completes, downgrading or
+offloading, and the driver sees every byte it returns. Offloading, it ended with
+every page outside the recency floor in host memory.}
 \label{tab:survival}
 \centering
 \small
 \begin{adjustbox}{max width=\columnwidth}
-\begin{tabular}{lrr}
+\begin{tabular}{lrrr}
 \toprule
-& Static FP16 & Adaptive \\
+& Static FP16 & Downgrading & Offloading \\
 \midrule
-Ending & OOM at 21{,}504 & complete, 32{,}767 \\
-Headroom at the take / taken (MiB) & 1912 / 1640 & 1904 / 1632 \\
-Lowest free after the take (MiB) & 33 & 30 \\
-Plans / downgrades & 0 / 0 & 34 / 85{,}596 \\
-Returned / seen by the driver (MiB) & -- & 748 / 748 \\
-Plans matching the driver to a granule & -- & 33 of 33 \\
-From the take to the end & 2.6\,s & 14.8\,s \\
+Ending & OOM at 21{,}504 & complete & complete \\
+Headroom at the take / taken (MiB) & 1912 / 1640 & 1904 / 1632 & 1860 / 1588 \\
+Lowest free after the take (MiB) & 33 & 30 & 161 \\
+Plans / pages moved & 0 / 0 & 34 / 85{,}596 & 44 / 28{,}532 \\
+Returned / seen by the driver (MiB) & -- & 748 / 748 & 890 / 890 \\
+Plans matching the driver to a granule & -- & 33 of 33 & 44 of 44 \\
+Decode at the end (tokens/s) & -- & 21.6 & 6.0 \\
+From the take to the end & 2.6\,s & 14.8\,s & 44.5\,s \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -1287,7 +1313,10 @@ moves (\texttt{requantisation-latency} entries \texttt{28072fdf} to
 11\,$\mu$s of the move. Below, decode throughput at 32K positions with the whole
 cache at each tier, the median of five runs of 31 timed steps, whose rates lie
 within 2\% of it (\texttt{decode-throughput} \texttt{a7901dd7},
-\texttt{5dc61b71}, \texttt{5edba09b}, \texttt{1f8a9ec8}).}
+\texttt{5dc61b71}, \texttt{5edba09b}, \texttt{1f8a9ec8}). Last, decode after a
+controlled plan at 70\% / 80\%, each from one snapshot of a prompt and 16 scored
+steps, comparable within a length (\texttt{d787b146} to \texttt{ca236510},
+the link at PCIe 4.0 x8).}
 \label{tab:moves}
 \centering
 \small
@@ -1303,6 +1332,17 @@ INT2 to INT8 / INT4, from the shadow & 26 / 31 \\
 Any tier to FP16, from the shadow & 11 \\
 \midrule
 Decode at 32K, FP16 / INT8 / INT4 / INT2 (tokens/s) & 26.2 / 23.2 / 22.8 / 23.1 \\
+\bottomrule
+\end{tabular}
+
+\vspace{1em}
+\begin{tabular}{lrr}
+\toprule
+Decode after a plan (tokens/s) & 8K & 32K \\
+\midrule
+Nothing moved & 40.7 & 23.5 \\
+Semantic, downgrading & 39.4 / 39.8 & 22.7 / 23.2 \\
+Offloading the pages eviction takes & 25.7 / 23.0 & 9.9 / 9.0 \\
 \bottomrule
 \end{tabular}
 \end{table}
