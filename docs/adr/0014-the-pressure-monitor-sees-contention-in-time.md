@@ -531,3 +531,110 @@ granule (`ad920f4f…`). S6: every source completed and restored its whole cache
 to FP16, 9.0 to 9.8 s after the release (`pulse-release` `2635abe0…`,
 `f0f9d1a8…`, `c37c16f2…`). The paper's survival figure is drawn from the
 `survival-timeline` `c32e0517…`.
+
+---
+
+## Amendment (#216): the matrix's generation decodes the second half, five runs a cell
+
+#216 runs the survival matrix again on the engine of #204, #205 and #213, so
+that every result in the paper comes from one commit. On that engine the
+generation of #190, 32704 positions prefilled and 64 decoded, goes from the
+take at 16384 positions to its end in about 12 s, where #191's runs met 360 to
+1300 s of their scenarios: S1's grid alone is about 494 s. Run as it was, the
+matrix would measure almost nothing of S1 to S4. The rules below were fixed
+before any run (the owner's decisions, 2026-11-14 and 2026-11-27).
+
+- **The generation.** 16384 positions prefilled and 16384 tokens generated,
+  to the same 32767 positions as before (`survival_matrix.GENERATION`; #191's
+  is `PREFILLED`). The scenario still comes at 16384 positions, which is now
+  where the decoding begins. After that the cache grows a position a step,
+  as a chat session's does, so its pages are allocated throughout the
+  scenario and not in a few seconds of prefill. Decoding near 32K under
+  pressure runs at about 21 tokens a second (#237's S6 runs, 2047 tokens in
+  96 s), and faster nearer 16K, so a run lasts 12 to 13 minutes. That covers
+  S1's grid, and about as much of S2 to S4 as #191's runs met. A static FP16
+  engine that runs out ends sooner.
+- **Five runs a cell**, not three, as docs_research asks of a systems
+  experiment (N ≥ 5). 3/3 gives a Wilson interval of [44, 100]%, and 5/5
+  gives [57, 100]%. S4's five runs replay r1 to r5, every with-engine
+  recording, once each.
+- **S3, as fixed before the runs.** Seed by seed, the arrivals' level first
+  exceeds the 1536 MiB that the base leaves at 503, 1874, 730, 1510 and 1790
+  s after the take, before the cache's own growth. Seed 0 is expected to run
+  a static FP16 engine out. Seed 2's crossing falls near the end of a run,
+  so whether it counts depends on how fast that run decodes.
+- **Which runs a summary pools.** The matrix tool takes up only runs logged
+  at its code and on its generation (`survival_matrix.logged`).
+  `tools/summarise_survival.py --this-code` pools only the runs logged at
+  the code of the summary (`survival_summary.at_code`). S5 and S6 are run
+  again at the same code: S5 on its own generation, PREFILLED
+  (`survival_matrix.generation_of`), under all seven conditions, one run
+  each; S6 as #155 ran it. Their cells are that code's too, and a summary
+  with the flag does not mix in #108's, #191's or #237's runs. Without the
+  flag, a matrix cell pools the latest entry of each run index, whatever its
+  generation, as #191's summary did. #216's summary is therefore made with it.
+- **Rejected.** One option was repeating the generation from the take until
+  the schedule was played, as #211's llama.cpp runs did. Each repeat would
+  need the cache taken back to the take's position, and every such cut
+  frees the memory the scenario is pressing on, which a session that only
+  grows never does. Keeping the old generation and
+  reporting how little of each scenario it met was rejected too: S1 to S4
+  would measure about 12 s each. A run paced to #191's speed would be
+  artificial.
+- **Unchanged**: the scenarios, their bases, the headroom counted as an
+  FP16 engine's, the conditions B1 to B6 and B8, and what a run logs.
+
+### As measured (#216)
+
+The 140 matrix runs and S5's seven were logged at one code, the commit
+3189e0f and the log-only commits after it, with no tracked file changed.
+`tools/summarise_survival.py --this-code` pooled them with #216's S6 runs
+into "survival-summary" `382d3eb2`, whose every named entry was checked to
+be of that code. Runs that completed every token:
+
+| Condition | S1 | S2 | S3 | S4 | S5 | S6 |
+|---|---|---|---|---|---|---|
+| B1, static FP16 | 0/5 | 5/5 | 3/5 | 5/5 | 0/1 | - |
+| B2, static INT4 | 5/5 | 5/5 | 4/5 | 5/5 | 1/1 | - |
+| B3, static INT2 | 5/5 | 5/5 | 5/5 | 5/5 | 1/1 | - |
+| B4, adaptive, uniform | 5/5 | 5/5 | 5/5 | 5/5 | 1/1 | 1/1 |
+| B5, adaptive, random | 5/5 | 5/5 | 4/5 | 5/5 | 1/1 | 1/1 |
+| B6, adaptive, semantic | 5/5 | 5/5 | 4/5 | 5/5 | 1/1 | 1/1 |
+| B8, static INT8 | 5/5 | 5/5 | 4/5 | 5/5 | 1/1 | - |
+
+- **S1** ran B1 out of memory in every run, at 25792 to 27552 positions.
+  The other conditions completed it.
+- **S3's seed 0** rose 1886 MiB above its base, against the 1536 MiB the
+  base left, as expected. It ran B1, B2 and B8 out of memory, at 28224,
+  30111 and 30271 positions. Every adaptive engine was pressed to its
+  floor, 2.68 effective bits, and was refused 64 to 70 MiB. From there B4
+  completed, and B5 and B6 were exhausted at 32735 positions, 32 tokens
+  short. B3 completed it. This is #191's pattern again, except that B3
+  now completes and B8, which #206 ran on a faster build, does not.
+- **S3's seed 2** ended B1 alone, at 30912 positions. Its crossing fell
+  inside the static runs this time.
+- **Bits over time.** Over S1 to S4 the adaptive engines held 12.55
+  (B4), 12.45 (B5) and 12.34 (B6) effective bits, and were at FP16 61%,
+  58% and 57% of the time. Their continuation KL, by #207's rule from
+  "continuation-summary" `f833a377`, was 0.036 for each. B8 holds 8.63
+  bits at KL 2e-5, and B2 4.63 bits at 0.0054.
+- **Detection.** Over the 147 runs no detectable RED episode was missed
+  and no RED was false. S1's 52 misses were all shorter than K polls.
+- **The wait for a step** was 29 to 39 ms at the median by scenario, at
+  most 219 ms.
+- **The adaptive engines decoded more slowly than the static ones.** A run
+  went 750 to 1500 s from the take to its end, against 550 to 640 s for a
+  static engine that completed. Even while no page was below FP16 a
+  token took 40 to 90 ms at the median, run by run, against B1's 32 to
+  35 ms. The slowdown varied between runs of the same cell, from about 1.2
+  to 2.5 times, and was not measured by #214, whose runs had no simulator
+  and no replay beside them. Its cause is not known. The consequence is
+  exposure: an adaptive engine met more of each schedule, up to 1972 MiB
+  of S3's seed 0 against 1886.
+- **S6**, one run a source from #155's pulse: every source restored the
+  whole cache to FP16 9.4 (semantic), 8.9 (uniform) and 9.7 s (random)
+  after the release (`9367439a`, `a19bcd68`, `f2a3c4a0`). The survival
+  timeline of the paper's figure is `1bd7a5ec`: semantic's S6 run and
+  B1's S5 run, `d99e0337`.
+
+Five runs a cell still do not separate B4 to B6.

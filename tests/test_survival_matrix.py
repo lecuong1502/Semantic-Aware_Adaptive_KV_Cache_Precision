@@ -136,23 +136,41 @@ def test_each_condition_is_named_from_its_engine():
 
 def test_the_matrix_runs_every_cell_s_first_run_before_any_s_second():
     runs = matrix.runs()
-    assert len(runs) == 7 * 4 * 3 and len(set(runs)) == len(runs)
+    assert len(runs) == 7 * 4 * 5 and len(set(runs)) == len(runs)
     assert [r.run for r in runs] == sorted(r.run for r in runs)
     assert runs[0].name == "S1-B1-r0"
+
+
+def test_the_matrix_decodes_the_second_half_of_its_session():
+    """#216: on the faster engine a prefill from 16K to 32K takes seconds, so
+    the matrix's generation decodes it, a step a position, and meets
+    minutes of each scenario; the cache ends where S5's does."""
+    g = matrix.GENERATION
+    assert g == matrix.Generation(prompt_positions=16384, new_tokens=16384, contention_at=16384)
+    assert g.positions == matrix.PREFILLED.positions == 32767
+    assert matrix.PREFILLED == matrix.Generation(32704, 64, 16384)   # #191's
+    # S5's step keeps the survival experiment's generation, which its summary reads
+    assert matrix.generation_of("S5") == matrix.PREFILLED
+    assert {matrix.generation_of(s) for s in matrix.SCHEDULED} == {g}
 
 
 def test_the_runs_logged_at_the_same_code_are_taken_up(tmp_path):
     log = tmp_path / "benchmark.jsonl"
 
-    def logged(model, **config):
+    def logged(model, generation=matrix.GENERATION, **config):
         benchlog.append("survival", model=model, context_length=None, precision_tiers=None,
-                        config=config, results={"survived": True}, log=log)
+                        config={**generation._asdict(), **config}, results={"survived": True},
+                        log=log)
 
     logged("m", condition="B6", scenario="S2", run=1)
     logged("other", condition="B6", scenario="S2", run=2)
     logged("m", engine="adaptive")  # the survival experiment's own, before the matrix
+    logged("m", matrix.PREFILLED, condition="B4", scenario="S1", run=0)   # #191's generation
+    logged("m", matrix.PREFILLED, condition="B2", scenario="S5", run=0)   # S5's own
+    logged("m", condition="B3", scenario="S5", run=0)                    # not S5's
     commit = benchlog.read(log)[0]["git_commit"]
-    assert matrix.logged(commit, "m", log) == {matrix.MatrixRun("B6", "S2", 1)}
+    assert matrix.logged(commit, "m", log) == {matrix.MatrixRun("B6", "S2", 1),
+                                               matrix.MatrixRun("B2", "S5", 0)}
     assert matrix.logged("another commit", "m", log) == set()
 
 
@@ -203,7 +221,8 @@ def test_the_matrix_tool_names_each_run_s_engine_and_takes_up_the_logged(tmp_pat
     tool = load_tool("survival_matrix")
     log = tmp_path / "benchmark.jsonl"
     benchlog.append("survival", model="m", context_length=None, precision_tiers=None,
-                    config={"condition": "B2", "scenario": "S1", "run": 0},
+                    config={"condition": "B2", "scenario": "S1", "run": 0,
+                            **matrix.GENERATION._asdict()},
                     results={"survived": True}, log=log)
     out_dir = tmp_path / "matrix"
     out_dir.mkdir()
@@ -215,7 +234,11 @@ def test_the_matrix_tool_names_each_run_s_engine_and_takes_up_the_logged(tmp_pat
     assert printed[0].startswith("1 of 2 runs logged")
     (b5,) = printed[1:]
     assert "adaptive --score-source random --scenario S1 --run 0" in b5
+    # the matrix's generation, the second half decoded (#216)
+    assert ("--prompt-positions 16384 --new-tokens 16384 --contention-at 16384") in b5
     assert str(out_dir / "S1-B5-r0.2.csv.gz") in b5
     args = tool.argparse.Namespace(issue=191, model="m", log=log)
     b2 = tool.command(matrix.MatrixRun("B2", "S3", 2), out_dir / "x.csv.gz", args)
     assert b2[2:7] == ["static", "--kv-tier", "INT4", "--scenario", "S3"]
+    s5 = tool.command(matrix.MatrixRun("B8", "S5", 0), out_dir / "y.csv.gz", args)
+    assert s5[s5.index("--prompt-positions") + 1] == "32704"

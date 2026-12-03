@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Run the survival matrix (#190): B1 to B6 and B8 against S1 to S4, three runs a cell.
+"""Run the survival matrix (#190): B1 to B6 and B8 against S1 to S4, five runs a cell.
 
-    .venv/bin/python tools/survival_matrix.py --issue 191
-        [--model qwen2.5-1.5b-instruct] [--runs 3] [--scenarios S1 S2 S3 S4]
+    .venv/bin/python tools/survival_matrix.py --issue 216
+        [--model qwen2.5-1.5b-instruct] [--runs 5] [--scenarios S1 S2 S3 S4]
         [--conditions B1 B2 B3 B4 B5 B6 B8] [--out-dir data/survival/matrix] [--dry-run]
 
 Each run of the matrix is one run of tools/survival_experiment.py, a
-process of its own: Qwen2.5-1.5B prefills 32704 positions and decodes 64,
-and when its cache reaches 16384 positions the simulator plays the
-scenario on its base (microinfer.survival_matrix). B1 to B3 are static
+process of its own: Qwen2.5-1.5B prefills 16384 positions and decodes the
+16383 after them, the matrix's generation since #216 (#191's prefilled
+32704 and decoded 64), and when its cache reaches 16384 positions the
+simulator plays the scenario on its base (microinfer.survival_matrix). B1 to B3 are static
 engines at FP16, INT4 and INT2; B4 to B6 the adaptive engine from the
 uniform, random and semantic sources; B8 a static engine at INT8 (#206).
 The runs go run by run, every cell's first before any cell's second, so that a matrix stopped part way is
@@ -16,14 +17,16 @@ balanced; a run already logged at the same code is not run again, so the
 same command takes it up. A run stopped part way leaves its recording,
 which is kept; the run again records beside it, numbered.
 
-The S5 cells the survival experiment has not run, B2, B3 and B5, are the
-same command with `--scenarios S5 --runs 1 --conditions B2 B3 B5`; B8's,
-with `--conditions B8`.
+S5's cells are the same command with `--scenarios S5 --runs 1`. S5 keeps
+the survival experiment's own generation, 32704 prefilled and 64 decoded
+(survival_matrix.generation_of), which S5's cells are summarised from;
+#216 runs all seven conditions there at its code.
 
-On the RTX 4050 a run takes about 15 to 20 minutes for a static engine and
-about 30 for an adaptive one under pressure, its prefill chunks sized by
-time (#135): the 72 runs of B1 to B6 took about 30 GPU-hours, before the
-engine was made faster (#204, #205).
+On the RTX 4050, #191's 72 runs of B1 to B6 took about 30 GPU-hours, before
+the engine was made faster (#204, #205, #213). On the faster engine a run
+decodes at about 21 tokens a second near 32K under pressure, as #237's S6
+runs did, so a run takes about 12 minutes and the 140 runs of #216 about
+28 GPU-hours; a static FP16 engine that runs out ends sooner.
 
 Close every application first, as for the survival experiment: what the
 desktop takes or gives back moves the headroom the base is set from.
@@ -59,8 +62,12 @@ def command(run: matrix.MatrixRun, out: Path, args: argparse.Namespace) -> list[
     condition = matrix.CONDITIONS[run.condition]
     engine = (["adaptive", "--score-source", condition.score_source] if condition.adaptive
               else ["static", "--kv-tier", condition.kv_tier])
+    generation = matrix.generation_of(run.scenario)
     return [sys.executable, str(EXPERIMENT), *engine, "--scenario", run.scenario,
-            "--run", str(run.run), "--out", str(out), "--issue", str(args.issue),
+            "--run", str(run.run), "--prompt-positions", str(generation.prompt_positions),
+            "--new-tokens", str(generation.new_tokens),
+            "--contention-at", str(generation.contention_at),
+            "--out", str(out), "--issue", str(args.issue),
             "--model", args.model, "--log", str(args.log)]
 
 

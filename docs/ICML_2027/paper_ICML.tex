@@ -79,21 +79,21 @@ laptop GPU, everyday applications take hundreds of MiB and mostly keep them,
 and the monitor detects every catchable episode within 236\,ms with no false
 positive. With Qwen2.5-1.5B at 32K positions, the adaptive engine survives a
 contention that runs the static engine out of memory, returning 748\,MiB that
-the driver sees returned, and across four scenarios of three runs each it
-survived every run the static engine failed but one that exceeded the device;
-llama.cpp, which reserves its cache at load, survives as well, its FP16 cache
-refusing the other process up to 364\,MiB.
+the driver sees returned, and across four scenarios of five runs each it
+survived every run the static engine failed but one that pressed it to its
+floor; llama.cpp, which reserves its cache at load, survives as well, its FP16
+cache refusing the other process up to 364\,MiB.
 At equal reclaimed bytes and 80\% of them reclaimed, attention-guided
 allocation keeps the next-token distribution 3.6 times closer to full precision
 than uniform allocation, where a page's score ranks its downgrade's damage
-($\rho = 0.36$), but answers no more of an easy needle set, 48 of 50 against
+($\rho = 0.35$), but answers no more of an easy needle set, 48 of 50 against
 49, where it does not ($\rho = 0.03$). On five RULER tasks below their ceiling
-it answers more at 80\%, 123 of 250 against 100 at 8K and 100 against 52 at
-32K ($p \le 0.0032$), mostly on variable tracking, and fewer at 70\% where
+it answers more at 80\%, 123 of 250 against 99 at 8K and 98 against 51 at
+32K ($p \le 0.0015$), mostly on variable tracking, and fewer at 70\% where
 needle-shaped fillers hide the needle; on a second family, Llama-3.2-1B, it
 answers 134 against 58 at 8K and 80\%. The planner takes any score: ZipCache's,
-probed over the prompt, answers as many at 8K and 80\% (132, $p = 0.20$) and
-more at 70\% (245 of 250 against 206), ahead of uniform allocation at both.
+probed over the prompt, answers as many at 8K and 80\% (129, $p = 0.43$) and
+more at 70\% (243 of 250 against 204), ahead of uniform allocation at both.
 Downgrading keeps 48 needles where evicting the same bytes keeps 16.
 \end{abstract}
 
@@ -173,7 +173,7 @@ engine.
 holding the reclaimed bytes equal between score sources and eviction. At 80\%
 of the bytes reclaimed, attention-guided allocation kept the output distribution
 closer to full precision than uniform (mean KL 0.028 against 0.101) and answered
-more of RULER's tasks below their ceiling (100 of 250 against 52 at 32K), though
+more of RULER's tasks below their ceiling (98 of 250 against 51 at 32K), though
 no more of an easy needle set, and downgrading kept three times the answers of
 evicting the same bytes. Our score is not the best of them: ZipCache's, on the
 same planner, answered more of RULER at 70\% and no fewer at 80\%.
@@ -557,9 +557,10 @@ each. Above, the level the adaptive run's monitor reported, the headroom and the
 thresholds; below, each engine's cache and what its simulator took. Triangles are
 the steps that found pages downgraded by a plan, and the bar spans the upgrades.
 The time axis changes scale at 40\,s. The adaptive run's whole cache was back at
-FP16 9.5\,s after the release, and it completed its 32{,}767 positions at
+FP16 9.4\,s after the release, and it completed its 32{,}767 positions at
 106\,s. The runs differ in
-prompt, 30{,}720 positions and 2{,}048 decoded against 32{,}704 and 64.}
+prompt, 30{,}720 positions and 2{,}048 decoded against 32{,}704 and 64
+(\texttt{survival-timeline} \texttt{1bd7a5ec}).}
 \label{fig:survival}
 \end{figure}
 
@@ -576,37 +577,42 @@ That is under the 0.8\,s chunks are sized to, so sizing changes nothing: with
 chunks of 512 under pressure too, the waits and the 14.8\,s from the take to the
 end were the same.
 
-\paragraph{Across scenarios.} The survival matrix runs the same generation under
-static FP16, INT4 and INT2 engines and the adaptive engine from each score
-source, in four scenarios that begin at 16{,}384 positions: a grid of pulses up
-to 1408\,MiB (S1), a train of RQ1's P90 pulse (S2) and RQ1's spikes drawn at
-its rate (S3), each on a base that leaves 1536\,MiB, and its desktop
-recordings replayed from their own headroom (S4), three runs a cell
-(Table~\ref{tab:matrix}). Only a static FP16 engine failed S1, in all three
-runs. The static INT4 and INT2 engines survive by holding a quarter or an
-eighth of the bytes from the first token; the adaptive ones by returning
-372--642\,MiB when the pulses came and restoring FP16 after them. A static
-INT8 engine completed every run, but on a later, faster build of the engine,
-which finished the positions after contention in about 150\,s where the other
-static engines took 600--760\,s; it met less of each schedule, at most 998\,MiB of S3's first
-draw against 2205, so its row does not compare with the others'. S3's first
-draw accumulated more than the device holds, and only the uniform source
-completed it. An adaptive engine runs longer under pressure and so meets more
-of a schedule, up to 1296\,s of S3 against the static engines' 665\,s. Three
-runs cannot tell the sources apart, and the monitor missed no detectable RED
-episode and raised no false one in any run. On that engine, events during
-prefill still waited for the chunk in progress, 4.5--15.8\,s at the median by
-scenario: chunks are sized by time only while pressure holds, and S1's and S2's
-pulses pass within one.
+\paragraph{Across scenarios.} The survival matrix runs a session under static
+FP16, INT8, INT4 and INT2 engines and the adaptive engine from each score
+source, in four scenarios: a grid of pulses up to 1408\,MiB (S1), a train of
+RQ1's P90 pulse (S2) and RQ1's spikes drawn at its rate (S3), each on a base
+that leaves 1536\,MiB, and its desktop recordings replayed from their own
+headroom (S4), five runs a cell (Table~\ref{tab:matrix}). A run prefills
+16{,}384 positions, the scenario begins, and it decodes 16{,}384 tokens through
+it, its cache growing into the contention as a conversation's does. Only a
+static FP16 engine failed S1, in all five runs. The static INT8, INT4 and INT2
+engines survive it by holding a half, a quarter or an eighth of the bytes from
+the first token; the adaptive ones by downgrading when the pulses came and
+restoring FP16 after them, so that over S1--S4 they held 12.3--12.5 effective
+bits, at FP16 57--61\% of the time; by the rule fixed for it beforehand, the
+session's continuation KL was 0.036, above static INT4's 0.0054, for the time
+spent near INT2 under pressure (Appendix~\ref{app:survival},
+Table~\ref{tab:held}). S3's first draw rose 1886\,MiB above its
+base, 350\,MiB more than the base left: it ran the static FP16, INT8 and INT4
+engines out of memory, and pressed every adaptive engine to its floor of
+2.68 bits, from which the uniform source completed and the random and semantic
+ones were exhausted 32 tokens before the end; static INT2 completed it. Its
+third draw ended static FP16 alone. The adaptive engines decoded more slowly
+than the static ones, 750--1500\,s after the take against 550--640\,s, at
+40--90\,ms a token at the median while their whole cache was at FP16 against
+static FP16's 32--35\,ms, and so met more of each schedule, up to 1972\,MiB of S3's
+first draw. Five runs cannot tell the sources apart. Over these 140 runs and S5's seven the
+monitor missed no detectable RED episode and raised no false one, and an event
+waited for its step 29--39\,ms at the median by scenario.
 
 \begin{table}[t]
-\caption{Runs that completed every token, of three a cell in the pulse grid
+\caption{Runs that completed every token, of five a cell in the pulse grid
 (S1), the pulse train (S2), RQ1's arrivals (S3) and RQ1's replays (S4), or of
 the survival experiment's one (S5, and S6, its release, which a static engine
-has no upgrade path to exercise). llama.cpp, by its cache's type, ran S1 and S5
-only, three runs each. A Wilson 95\% interval at 3/3 is
-[44, 100]\%, at 2/3 [21, 94]\%. $^\dagger$Run on a faster build, and so
-against less of each schedule.}
+has no upgrade path to exercise), all at one commit (\texttt{survival-summary}
+\texttt{382d3eb2}). llama.cpp, by its cache's type, ran S1 and S5
+only, three runs each. A Wilson 95\% interval at 5/5 is
+[57, 100]\%, at 4/5 [38, 96]\%.}
 \label{tab:matrix}
 \centering
 \small
@@ -615,13 +621,13 @@ against less of each schedule.}
 \toprule
 & S1 & S2 & S3 & S4 & S5 & S6 \\
 \midrule
-Static FP16 & 0/3 & 3/3 & 1/3 & 3/3 & 0/1 & -- \\
-Static INT4 & 3/3 & 3/3 & 2/3 & 3/3 & 1/1 & -- \\
-Static INT2 & 3/3 & 3/3 & 2/3 & 3/3 & 1/1 & -- \\
-Static INT8$^\dagger$ & 3/3 & 3/3 & 3/3 & 3/3 & 1/1 & -- \\
-Adaptive, uniform & 3/3 & 3/3 & 3/3 & 3/3 & 1/1 & 1/1 \\
-Adaptive, random & 3/3 & 3/3 & 2/3 & 3/3 & 1/1 & 1/1 \\
-Adaptive, semantic & 3/3 & 3/3 & 2/3 & 3/3 & 1/1 & 1/1 \\
+Static FP16 & 0/5 & 5/5 & 3/5 & 5/5 & 0/1 & -- \\
+Static INT8 & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & -- \\
+Static INT4 & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & -- \\
+Static INT2 & 5/5 & 5/5 & 5/5 & 5/5 & 1/1 & -- \\
+Adaptive, uniform & 5/5 & 5/5 & 5/5 & 5/5 & 1/1 & 1/1 \\
+Adaptive, random & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & 1/1 \\
+Adaptive, semantic & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & 1/1 \\
 \midrule
 llama.cpp, f16 & 3/3 & -- & -- & -- & 3/3 & -- \\
 llama.cpp, q8\_0 & 3/3 & -- & -- & -- & 3/3 & -- \\
@@ -639,10 +645,10 @@ nothing left to refuse it; what it holds is refused to the process that asks. At
 f16 the simulator was refused 340--364\,MiB at the worst of S1's pulses and some
 part of them for 60 of its 494\,s, and 302--310\,MiB of S5's step. At q8\_0 and
 q4\_0 it was refused nothing but 8\,MiB once, and the cache is at 8 or 4 bits
-from the first token, as a static engine's is. In S1 the adaptive engine refused
-nothing from the uniform source, and nothing in two runs of the semantic one's
-three and 130\,MiB in the third; the static FP16 engine refused 244--274\,MiB
-before it ran out. The out-of-memory failure is thus that of a cache
+from the first token, as a static engine's is. In the matrix's S1, whose
+generation decodes through the pulses, the adaptive engine refused at most
+26 to 88\,MiB by source, and nothing in most runs; the static FP16 engine
+refused up to 146\,MiB before it ran out. The out-of-memory failure is thus that of a cache
 allocated as it grows. Reserving it averts the failure and moves the shortfall
 to the other process; a narrower cache averts both here and is paid for throughout.
 The adaptive engine holds FP16 until pressure comes and gives the memory up
@@ -681,28 +687,31 @@ closing test, fixed before the runs, pools the five at each length.
 
 \begin{table}[t]
 \caption{RQ3 at 80\% of the bytes reclaimed, question-blind, on Qwen2.5-1.5B.
-Needles and facts are of 50, continuation fidelity is top-1 agreement (\%) and
-mean KL from FP16 over 50 passages. Effective bits are the needle set's; on
-each task every adaptive condition held the same bits, and no needle-set plan
-fell short. A static condition holds the whole cache at its tier. The four score
-sources' rows were run beside each other at one commit, the others earlier.}
+Needles at 8K and 32K positions and facts are of 50, continuation fidelity is
+top-1 agreement (\%) and mean KL from FP16 over 50 passages. Effective bits are
+the 8K needle set's, 3.25 at 32K; on each task every adaptive condition held the
+same bits, and no needle-set plan fell short. A static condition holds the whole
+cache at its tier. Every row was run at one commit (\texttt{rq3-summary}
+\texttt{5cac8cf7} and \texttt{9de9c876}, \texttt{anchor-summary}
+\texttt{56ede328}, \texttt{continuation-summary} \texttt{f833a377}, eviction
+\texttt{09e56353}, \texttt{ac65e0d3} and \texttt{2f484275}).}
 \label{tab:rq3}
 \centering
 \small
 \begin{adjustbox}{max width=\columnwidth}
-\begin{tabular}{lrrrrr}
+\begin{tabular}{lrrrrrr}
 \toprule
-Condition & Bits & Needles & Facts & Top-1 & KL \\
+Condition & Bits & Needles & 32K & Facts & Top-1 & KL \\
 \midrule
-FP16 & 16.00 & 50 & 50 & 100 & 0 \\
-Static INT8 & 8.63 & 50 & 50 & 99.7 & $<$0.001 \\
-Static INT4 & 4.63 & 50 & 50 & 96.6 & 0.006 \\
-Static INT2 & 2.63 & 45 & -- & -- & -- \\
-Uniform & 3.40 & 49 & 44 & 86.5 & 0.101 \\
-Random & 3.40 & 50 & 48 & 87.6 & 0.082 \\
-Semantic & 3.40 & 48 & 48 & 93.7 & 0.028 \\
-ZipCache & 3.40 & 48 & 49 & 92.8 & 0.036 \\
-Eviction & 3.40 & 16 & 16 & -- & -- \\
+FP16 & 16.00 & 50 & 50 & 50 & 100 & 0 \\
+Static INT8 & 8.63 & 50 & 50 & 50 & 99.8 & $<$0.001 \\
+Static INT4 & 4.63 & 50 & 50 & 50 & 96.7 & 0.005 \\
+Static INT2 & 2.63 & 41 & 38 & 47 & 80.8 & 0.190 \\
+Uniform & 3.40 & 49 & 47 & 45 & 86.3 & 0.101 \\
+Random & 3.40 & 50 & 48 & 47 & 87.6 & 0.083 \\
+Semantic & 3.40 & 48 & 50 & 48 & 93.6 & 0.028 \\
+ZipCache & 3.40 & 48 & 49 & 49 & 92.7 & 0.035 \\
+Eviction & 3.40 & 16 & 11 & 16 & -- & -- \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -712,19 +721,22 @@ Eviction & 3.40 & 16 & 16 & -- & -- \\
 source answered 48 needles and uniform 49 (Table~\ref{tab:rq3}); one sample was
 answered by uniform alone and none by semantic alone, McNemar's $p = 1$. It
 stays null at 70\%, where every source answered all 50; with the question
-seen, 49 against 50; on a 32K subset of ten, all 10 for both; and in an
+seen, 49 against 50; at 32K positions, on a set of 50 screened there,
+50 against 47, three samples by semantic alone ($p = 0.25$); and in an
 end-to-end run, where the simulator's contention rather than a controlled
 plan forced the reclamation, 48 against 49 on the same contention. The needle
-set sits at its ceiling: static INT2 for the whole cache kept 45 of 50. The
-semantic order did work as designed, leaving 43\% of the needles' pages at INT2
-against uniform's 68\%, but the code survived INT2 in most samples whichever
-source sent it there.
+set sits near its ceiling: static INT2 for the whole cache kept 41 of 50, and 38
+at 32K. The semantic order did work as designed, leaving 43\% of the needles'
+pages at INT2 against uniform's 68\%, and 41\% against 75\% at 32K, but the code
+survived INT2 in most samples whichever source sent it there.
 
 \begin{table}[t]
 \caption{RULER, question-blind, on Qwen2.5-1.5B: samples answered of 50 at
 70\% / 80\% of the bytes reclaimed, every string of the answer found. Bits are
 4.98 / 3.40 at 8K and 4.84 / 3.25 at 32K for every source. The closing test
-pools the five tasks at 80\%. ZipCache's score was run at 8K only.}
+pools the five tasks at 80\%. ZipCache's score was run at 8K only. Every cell
+was run at one commit (\texttt{ruler-summary} \texttt{353f8471} and
+\texttt{33bad175}).}
 \label{tab:ruler}
 \centering
 \small
@@ -733,19 +745,19 @@ pools the five tasks at 80\%. ZipCache's score was run at 8K only.}
 \toprule
  & Task & INT2 & Semantic & Uniform & Random & ZipCache \\
 \midrule
-8K & MK-1 & 21 & 49 / 38 & 50 / 37 & 50 / 38 & 50 / 40 \\
- & MK-2 & 5 & 50 / 15 & 50 / 19 & 49 / 20 & 50 / 26 \\
- & MK-3 & 0 & 17 / 1 & 46 / 1 & 44 / 4 & 48 / 3 \\
- & MV & 2 & 41 / 20 & 31 / 13 & 34 / 9 & 47 / 15 \\
- & VT & 1 & 49 / 49 & 50 / 30 & 45 / 29 & 50 / 48 \\
- & All & 29 & 206 / 123 & 227 / 100 & 222 / 100 & 245 / 132 \\
+8K & MK-1 & 21 & 49 / 37 & 50 / 36 & 50 / 38 & 50 / 39 \\
+ & MK-2 & 4 & 50 / 16 & 50 / 19 & 49 / 19 & 50 / 25 \\
+ & MK-3 & 0 & 16 / 1 & 47 / 1 & 45 / 3 & 47 / 3 \\
+ & MV & 3 & 40 / 20 & 30 / 12 & 33 / 11 & 46 / 15 \\
+ & VT & 0 & 49 / 49 & 50 / 31 & 46 / 31 & 50 / 47 \\
+ & All & 28 & 204 / 123 & 227 / 99 & 223 / 102 & 243 / 129 \\
 \midrule
-32K & MK-1 & 10 & 49 / 35 & 50 / 29 & 50 / 30 & -- \\
- & MK-2 & 0 & 35 / 6 & 46 / 3 & 43 / 4 & -- \\
- & MK-3 & 0 & 0 / 0 & 38 / 0 & 21 / 0 & -- \\
- & MV & 0 & 30 / 13 & 35 / 7 & 33 / 9 & -- \\
- & VT & 0 & 48 / 46 & 48 / 13 & 47 / 15 & -- \\
- & All & 10 & 162 / 100 & 217 / 52 & 194 / 58 & -- \\
+32K & MK-1 & 10 & 49 / 34 & 50 / 29 & 50 / 30 & -- \\
+ & MK-2 & 0 & 35 / 7 & 46 / 3 & 43 / 5 & -- \\
+ & MK-3 & 0 & 0 / 0 & 40 / 0 & 20 / 0 & -- \\
+ & MV & 0 & 34 / 11 & 37 / 8 & 34 / 10 & -- \\
+ & VT & 0 & 48 / 46 & 49 / 11 & 48 / 16 & -- \\
+ & All & 10 & 166 / 98 & 222 / 51 & 195 / 61 & -- \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -753,49 +765,53 @@ pools the five tasks at 80\%. ZipCache's score was run at 8K only.}
 
 \textbf{Below its ceiling, semantic allocation answers more.} On RULER at
 80\%, the semantic source answered 123 of 250 samples at 8K against uniform's
-100, 40 samples by semantic alone and 17 by uniform alone ($p = 0.0032$), and
-100 against 52 at 32K, 58 to 10 ($p = 2.4 \times 10^{-9}$): the closing test is
+99, 39 samples by semantic alone and 15 by uniform alone ($p = 0.0015$), and
+98 against 51 at 32K, 60 to 13 ($p = 2.3 \times 10^{-8}$): the closing test is
 a yes at both lengths (Table~\ref{tab:ruler}). Variable tracking carries most
-of it, 19 to 0 and 33 to 0; over the other four tasks the count is 21 to 17 at
-8K and 25 to 10 at 32K. Where the plans left the answer shows why. On VT the
-semantic source held 3\% of the answer's (layer, page) cells at INT2, against
-uniform's 70\%; on MK-1 and MV 49--63\% against 66--74\%; on MK-2 and MK-3,
-whose fillers question-blind attention cannot tell from the needle, 63--75\%
-against 69--74\%.
+of it, 18 to 0 and 35 to 0; over the other four tasks the count is 21 to 15 at
+8K and 25 to 13 at 32K, neither told apart ($p = 0.41$ and $0.073$). Where the
+plans left the answer shows why. On VT the semantic source held 3\% of the
+answer's (layer, page) cells at INT2, against uniform's 70\%; on MK-1 and MV
+49--62\% against 66--74\%; on MK-2 and MK-3, whose fillers question-blind
+attention cannot tell from the needle, 63--75\% against 69--74\%.
 
 \textbf{At 70\%, concentration costs.} Uniform allocation meets the 70\% target
 without INT2; the semantic source spends the same bytes unevenly,
 holding up to 13\% of the cache at INT2. Where it does not find the needle,
 the INT2 lands on it: on MK-3 in 44 and 47 of 50 runs, and semantic answered
-17 against uniform's 46 at 8K and 0 against 38 at 32K ($p < 10^{-7}$); on MK-2
-at 32K, 35 against 46 ($p = 0.0034$). It won MV at 8K, 41 against 31. Over the
-five tasks it answered 206 against 227 at 8K, 12 samples by semantic alone and 33
-by uniform alone ($p = 0.0025$), and 162 against 217 at 32K, 6 to 61 ($p = 1.5
-\times 10^{-12}$).
+16 against uniform's 47 at 8K and 0 against 40 at 32K ($p < 10^{-8}$); on MK-2
+at 32K, 35 against 46 ($p = 0.001$). It won MV at 8K, 40 against 30 ($p =
+0.006$). Over the five tasks it answered 204 against 227 at 8K, 12 samples by
+semantic alone and 35 by uniform alone ($p = 0.0011$), and 166 against 222 at
+32K, 5 to 61 ($p = 2.6 \times 10^{-13}$).
 
 \textbf{A better score for 70\%.} That loss is the score's, not the planner's.
-At 8K and 70\% ZipCache's source answered 245 of 250, 40 samples by it alone and 1
-by semantic alone ($p = 4 \times 10^{-11}$), and 18 to 0 against uniform
-($p = 8 \times 10^{-6}$): its scores sent at most 0.2\% of a task's cache to
-INT2, against semantic's 1--9\%, and one MK-3 run in 50 had an INT2 cell on the
-needle, against 44. At 80\% it answered 132 against semantic's 123, 24 to 15
-($p = 0.20$), and 45 to 13 against uniform. It gives up the continuation at 80\%:
-KL 0.036 against 0.028, semantic lower on 48 of 50 passages (paired difference
-$-0.0076$ [$-0.0097$, $-0.0057$]), though at 70\% it is lower, 0.0010 against
-0.0023, mostly by one passage. Needles and facts do not part them, 48 and 49 against 48 and 48. Its
-pass over the prompt took 43\,s at 8K here; the scorer's scores come with decoding.
+At 8K and 70\% ZipCache's source answered 243 of 250, 41 samples by it alone and 2
+by semantic alone ($p = 2 \times 10^{-10}$), and 16 to 0 against uniform
+($p = 3 \times 10^{-5}$): its scores sent at most 0.2\% of a task's cache to
+INT2, against semantic's 1--10\%, and one MK-3 run in 50 had an INT2 cell on the
+needle, against 44. At 80\% it answered 129 against semantic's 123, 23 to 17
+($p = 0.43$), and 43 to 13 against uniform. It gives up the continuation at 80\%:
+KL 0.035 against 0.028, semantic lower on 48 of 50 passages (paired difference
+$-0.0074$ [$-0.0095$, $-0.0055$]), though at 70\% it is lower, 0.0010 against
+0.0023, on 30 passages of 50. Needles and facts do not part them, 48 and 49
+against 48 and 48, nor needles at 32K, 49 against 50. Its pass over the prompt
+took 43\,s at 8K on the engine before prefill ran on the tensor cores, and was not
+timed since; its second FP16 cache fits beside a 32K one on the 6\,GiB device.
+The scorer's scores come with decoding.
 
 \textbf{Graded measures part the sources.} In continuation fidelity at 80\%,
 semantic allocation kept the next-token distribution 3.6 times closer to FP16
 than uniform, a paired difference in mean KL of $-0.073$ [$-0.082$,
 $-0.065$], lower on all 50 passages (Figure~\ref{fig:pages}, top), and top-1
-agreement 7.2 points higher.
+agreement 7.3 points higher.
 At 70\% its KL against uniform's was within the interval, at 0.0023 against
-0.0031. A whole cache at INT4, at 4.63 bits, between the two levels' 5.48 and
-3.98, kept a KL of 0.0055, between semantic's at them; at INT8 it was
-$2 \times 10^{-5}$. In the dialogue, semantic recalled 48 facts against uniform's 44, four
-dialogues answered by semantic alone and none the other way ($p = 0.125$);
-uniform held every fact's page at INT2, semantic 38\% of them.
+0.0032. A whole cache at INT4, at 4.63 bits, between the two levels' 5.48 and
+3.98, kept a KL of 0.0054, between semantic's at them; at INT8 it was
+$2 \times 10^{-5}$, and at INT2 0.19. In the dialogue, semantic recalled 48 facts
+against uniform's 45, three dialogues answered by semantic alone and none the
+other way ($p = 0.25$); uniform held every fact's page at INT2, semantic 38\% of
+them.
 
 \textbf{A second family.} On Llama-3.2-1B (Appendix~\ref{app:llama}), semantic
 allocation answered 134 of 250 RULER samples at 8K and 80\% against uniform's 58,
@@ -809,18 +825,21 @@ static one, one run each.
 
 \textbf{Downgrading keeps what eviction loses.} At the same bytes, eviction
 answered 16 needles and recalled 16 facts at 80\%, and 22 and 21 at 70\%,
-against semantic's 48, 48, 50 and 50; every sample eviction answered, semantic
-did too ($p < 10^{-8}$ throughout). On RULER it answered most of
+against semantic's 48, 48, 50 and 50, and at 32K 11 and 19 needles against 50
+and 50; every sample eviction answered, semantic did too ($p < 10^{-8}$
+throughout). On RULER it answered most of
 variable tracking, whose pages the plan held high; on Llama-3.2-1B there it was
 not told apart from semantic (37 against 30 at 80\%, $p = 0.17$). In the dialogue at 80\% eviction kept the
 facts of the last two turns and lost most stated three or more turns back.
 
 \textbf{Recovery and ablations.} After pressure passes, restoring every page
-from its shadow took under 0.7\,s at 8K positions; a third turn then answered
-50 of 50 needles under semantic, both of its turn-2 misses recovered. At 32K,
-a 30\,s pulse during prefill was survived by all three sources, and the upgrades
-after it restored every page to FP16, 9.5, 9.0 and 9.8\,s after the release from
-the semantic, uniform and random sources: 5\,s of cooldown, then about 1400
+from its shadow took at most 0.23\,s at 8K positions; a third turn then answered
+50 of 50 needles under semantic, both of its turn-2 misses recovered
+(\texttt{recovery-summary} \texttt{740fa8f6}). At 32K, a 30\,s pulse during
+prefill was survived by all three sources, and the upgrades after it restored
+every page to FP16, 9.4, 8.9 and 9.7\,s after the release from the semantic,
+uniform and random sources (\texttt{pulse-release} \texttt{9367439a},
+\texttt{a19bcd68}, \texttt{f2a3c4a0}): 5\,s of cooldown, then about 1400
 upgrades a step for 4\,s. A whole cache of 31K positions at FP16 left 1280 to
 1440\,MiB free, as the
 desktop held more or less, under 512\,MiB above YELLOW: upgrades now keep
@@ -838,11 +857,12 @@ teacher-forced the measured tokens: the question and FP16's answer for the
 needle and the dialogue, the 128 tokens for continuation. A page's damage is
 the mean KL from FP16 over them; with no page moved the logits are FP16's to the
 bit. Over 3{,}200 pages a task, Spearman's $\rho$ between score and damage was
-$0.356$ [$0.307$, $0.401$] for continuation, positive in 49 passages of 50, but
-$0.031$ [$-0.008$, $0.069$] on the needles and $0.068$ [$0.041$, $0.094$] in the
-dialogue (95\% bootstrap over samples; Figure~\ref{fig:pages}, bottom); for ZipCache's
-scores of the same pages,
-$0.306$, $0.027$ and $0.050$. The score ranks pages by the damage
+$0.350$ [$0.301$, $0.396$] for continuation, positive in 49 passages of 50, but
+$0.032$ [$-0.010$, $0.075$] on the needles and $0.073$ [$0.039$, $0.106$] in the
+dialogue (95\% bootstrap over samples; Figure~\ref{fig:pages}, bottom;
+\texttt{page-damage-summary} \texttt{946aff3c}, \texttt{c6267ea1},
+\texttt{062195e1}); for ZipCache's scores of the same pages, $0.308$, $0.049$
+[$0.008$, $0.087$] and $0.052$. The score ranks pages by the damage
 their downgrade does to the continuation of the text it watched, not by the
 damage to the answer of a question asked after it, which agrees with the null
 comparison on the needle set.
@@ -884,29 +904,31 @@ correlation and the 32K results are of Qwen2.5 with two.
 compute, isolating the variable studied; replays reproduce their originals to
 within tens of MiB. \textbf{Rate.} RQ1 characterises the size and speed of
 contention, not how often it occurs over a working day. \textbf{Few runs.}
-Survival is three runs a cell in four scenarios and one in the step and the
+Survival is five runs a cell in four scenarios and one in the step and the
 release, which bound a rate only loosely and cannot tell the score sources
-apart; an adaptive engine also meets more of a schedule than a static one.
+apart; an adaptive engine also decoded more slowly in the matrix than a static
+one, even with its cache at FP16, and so met more of a schedule.
 \textbf{An external engine in part.} llama.cpp ran two scenarios, loaded before
 contention came; its loading under contention and its quality at q8\_0 and q4\_0
 are not measured. \textbf{Reacting at step boundaries.} The first event of an
 episode waits for the step in progress: at most 0.44\,s at 32K positions on the
-present engine, but more than 10\,s on the one the survival matrix ran on. \textbf{Attention as a
+present engine. \textbf{Attention as a
 signal.} We use attention mass as a predictor of which pages will be consulted
 again, not as an explanation of the model; RQ3 tests that use by its outcome
 and page by page, one page moved to INT4 at a time, which shows the ranking a
 plan relies on but not how many pages' damages combine, nor the correlation at
-INT2 or at 32K positions. \textbf{A task at its ceiling.} At 8K positions on
-Qwen2.5-1.5B our needle's code survives INT2 in most samples, so at most five
-samples could be discordant at 80\%, fewer than McNemar's test needs; RULER's
-tasks, below their ceiling, are what separate the sources. \textbf{Where the
+INT2 or at 32K positions. \textbf{A task at its ceiling.} On Qwen2.5-1.5B our
+needle's code survives INT2 in 41 of 50 samples at 8K and 38 at 32K, so few
+samples can be discordant at 80\%; RULER's tasks, below their ceiling, are what
+separate the sources. \textbf{Where the
 score cannot see the answer.} Question-blind attention does not single out a
 needle among needle-shaped fillers, and there the semantic source's uneven
 allocation put INT2 on the needle that uniform allocation spared at 70\%;
 RULER's yes at 8K rests on variable tracking alone on Qwen2.5-1.5B, and only the
 question-blind experiment was run on it. ZipCache's score was run question-blind
-at 8K on Qwen2.5-1.5B only, through a pass of its own into a second FP16 cache,
-so its cost at runtime, or under pressure, is not measured.
+on Qwen2.5-1.5B only, at 8K and on the 32K needles, through a pass of its own
+into a second FP16 cache, so its cost at runtime, or under pressure, is not
+measured.
 
 % =====================================================================
 \section{Conclusion}
@@ -918,7 +940,7 @@ rises over seconds and mostly persists; that a monitor consulting no scheduler
 detects it within a quarter of a second; and that an engine which reallocates
 cache precision at runtime, page by page, and returns the memory to the driver,
 survives a contention that ends a static engine whose cache grows, in every run
-of four scenarios that ended one but a draw that exceeded the device, where an
+of four scenarios that ended one but a draw that pressed it to its floor, where an
 engine that reserves its cache survives by refusing that memory to others. At equal
 bytes, allocating
 that precision by attention kept the model's output closer to full precision
@@ -1014,7 +1036,40 @@ that leaves the original's headroom.
 
 Table~\ref{tab:survival} gives the two runs of the survival experiment, and
 Table~\ref{tab:prefill} the time from a pressure event during prefill to its plan
-under three rules for sizing chunks (Section~\ref{sec:survival}).
+under three rules for sizing chunks (Section~\ref{sec:survival}). They were run
+on the survival matrix's engine code, at an earlier commit; the matrix's own
+S5 runs agree, the static FP16 engine running out at 22{,}016 positions and the
+adaptive one completing from every source. Table~\ref{tab:held} gives what
+each session of the matrix held over time and, by a rule fixed before any
+adaptive figure was computed, its quality: continuation fidelity linear in the
+bits between FP16, the source's 70\% and 80\% plans and static INT2.
+
+\begin{table}[!ht]
+\caption{What a session's cache held in the survival matrix: effective bits
+averaged over time, S1--S4 pooled over five runs a cell, the share of that time
+with no page below FP16, and session quality as continuation KL and top-1
+agreement (\%) (\texttt{survival-summary} \texttt{382d3eb2}, quality from
+\texttt{continuation-summary} \texttt{f833a377}). A static engine holds its
+tier by construction.}
+\label{tab:held}
+\centering
+\small
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{lrrrr}
+\toprule
+Condition & Bits & At FP16 & KL & Top-1 \\
+\midrule
+Static FP16 & 16.00 & 100\% & 0 & 100 \\
+Static INT8 & 8.63 & 0\% & $2 \times 10^{-5}$ & 99.8 \\
+Static INT4 & 4.63 & 0\% & 0.0054 & 96.7 \\
+Static INT2 & 2.63 & 0\% & 0.19 & 80.8 \\
+Adaptive, uniform & 12.55 & 61\% & 0.036 & 96.2 \\
+Adaptive, random & 12.45 & 58\% & 0.036 & 96.1 \\
+Adaptive, semantic & 12.34 & 57\% & 0.036 & 96.2 \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
 
 \begin{table}[!ht]
 \caption{The survival experiment at 32K positions (\texttt{survival} entries
@@ -1157,14 +1212,12 @@ made on is the same, to the bit, for every source; in ZipCache the probes are in
 its one prefill, so the pass's 43\,s at 8K positions is the experiment's and not
 the method's. A layer's masses average its heads, and each layer's pages are
 scored by their own layer. And the planner, not a saliency ratio between two
-bit-widths, spends the bytes. Every one of the 1{,}700 plans met its target, by
-less than 8\,KB. On the needle set, the dialogue and continuation the other
-sources were run again at the same code. On RULER they are the runs of an earlier
-commit, of which a check of 16 runs at the later code reproduced every one. Per
+bit-widths, spends the bytes. Every one of its 900 plans met its target, by
+less than 8\,KB. Every source was run at the same commit on every task. Per
 task at 8K and 70\%, ZipCache's source against uniform: 16 to 0 on MV
-($p = 3 \times 10^{-5}$), 2 to 0 on MK-3, no other difference; at 80\%, 18 to 0
-on VT, 9 to 2 on MK-2 ($p = 0.065$), 10 to 8 on MV, 5 to 2 on MK-1 and 3 to 1 on
-MK-3. Against semantic at 80\%, 12 to 1 on MK-2 ($p = 0.0034$) is the only task
+($p = 3 \times 10^{-5}$), no other difference; at 80\%, 16 to 0
+on VT, 10 to 4 on MK-2 ($p = 0.18$), 9 to 6 on MV, 5 to 2 on MK-1 and 3 to 1 on
+MK-3. Against semantic at 80\%, 11 to 2 on MK-2 ($p = 0.022$) is the only task
 that parts them, and MV leans the other way, 4 to 9 ($p = 0.27$).
 
 \section{llama.cpp Under the Same Contention}

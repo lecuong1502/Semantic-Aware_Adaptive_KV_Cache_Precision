@@ -19,9 +19,10 @@ at 80% (rq3_summary.LONG_CONDITIONS), 30 runs:
 
     .venv/bin/python tools/rq3.py --issue 156 --long
 
-A sample's prefill near 32K positions takes about 10 minutes on the RTX
-4050, and a token decoded there about 1.8 s, so the subset takes hours;
-stopped, the same command takes it up.
+#156's samples took about 27 minutes each on the RTX 4050. After #204 and
+#213, a 32K prefill takes about 17 s and a token decoded there about 40 ms.
+#216 runs the full screened set at 32K instead: screen_needles.py and then
+this tool's --screened, both with --haystack-tokens 32256.
 
 With --ablations, ADR-0018's quality ablations (#158): the screened set,
 question-blind, under the full policy, semantic at 80%, and each of the

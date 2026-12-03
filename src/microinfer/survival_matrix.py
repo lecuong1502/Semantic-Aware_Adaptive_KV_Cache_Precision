@@ -1,10 +1,11 @@
 """The survival matrix (#190): every condition against every contention scenario.
 
 The survival experiment (#108) runs one 32K generation against S5, a step
-kept to the end. The matrix runs it against S1 to S4 in its place, under
-each of the conditions B1 to B6 and B8 (#206), three runs a cell (ADR-0014,
-amendment #190). Each scenario's schedule is a pure function of its seed and RQ1's
-measures, so that every condition faces the same contention run for run:
+kept to the end. The matrix runs a 32K generation against S1 to S4 in its
+place, under each of the conditions B1 to B6 and B8 (#206), five runs a cell
+(ADR-0014, amendments #190 and #216). Each scenario's schedule is a pure
+function of its seed and RQ1's measures, so that every condition faces the
+same contention run for run:
 
 - **S1, the pulse grid**: #64's 36 cells, 3 repeats each, its gaps
   lengthened by a seeded fraction of a poll.
@@ -33,6 +34,15 @@ counted as an FP16 engine there would have it, so that a static INT4 or
 INT2 engine, whose cache holds less, faces the same bytes taken as every
 other condition. Headroom already below what the base leaves gets no base,
 and the run starts lower than the scenario asks; its entry says how much.
+
+**The generation.** #191's runs prefilled 32704 positions and decoded 64,
+S5's generation, PREFILLED: the contention came at 16384 positions, in the
+prefill, and the prefill's chunks to 32K took minutes. On the engine of
+#213 they take about ten seconds, and a run would meet no more of its
+scenario than that; so the matrix's generation, GENERATION (#216), prefills
+16384 positions and decodes the other 16383 to the same 32767, a step a
+position, as a chat session grows: the contention comes as the decoding
+begins, and a run takes about twelve minutes.
 
 **How long.** A run ends with its generation, the simulator giving back what
 it holds, so a schedule longer than the run is cut there. S2 and S3 are
@@ -74,8 +84,30 @@ CONDITIONS = {
     # RQ3's eviction, which holds no session to survive.
     "B8": Condition("INT8", False, None),
 }
-#: The runs of each cell of the matrix.
-RUNS = 3
+#: The runs of each cell of the matrix: three in #191, five in #216, as
+#: docs_research asks of a systems experiment (N >= 5).
+RUNS = 5
+
+
+class Generation(NamedTuple):
+    """A run's generation: the prompt prefilled, the tokens decoded after
+    it, and the cache's positions when the contention comes."""
+
+    prompt_positions: int
+    new_tokens: int
+    contention_at: int
+
+    @property
+    def positions(self) -> int:
+        """What the cache comes to hold: the last token is not fed back."""
+        return self.prompt_positions + self.new_tokens - 1
+
+
+#: #191's generation, S5's (#108): 32K prefilled, the contention in the prefill.
+PREFILLED = Generation(32704, 64, 16384)
+#: The matrix's since #216: 16K prefilled and the rest decoded, the
+#: contention as the decoding begins.
+GENERATION = Generation(16384, 16384, 16384)
 
 #: What S1-S3's base leaves when it is taken: #159's grid's start.
 START_HEADROOM_BYTES = 1536 * MIB
@@ -295,12 +327,22 @@ def run_of(entry: dict) -> MatrixRun | None:
     return MatrixRun(config["condition"], config["scenario"], config["run"])
 
 
+def generation_of(scenario: str) -> Generation:
+    """A scenario's generation: the matrix's for S1 to S4, and for S5's
+    step the survival experiment's own, PREFILLED, which S5's cells are
+    summarised from (survival_summary.S5_GENERATION)."""
+    return PREFILLED if scenario == "S5" else GENERATION
+
+
 def logged(commit: str, model: str, log: str | Path = benchlog.DEFAULT_LOG) -> set[MatrixRun]:
-    """The runs of the matrix on `model` logged at the code of `commit`
-    (benchlog.same_code): a matrix stopped part way is taken up from them."""
+    """The runs of the matrix on `model`, each on its scenario's generation,
+    logged at the code of `commit` (benchlog.same_code): a matrix stopped
+    part way is taken up from them."""
     if not Path(log).exists():
         return set()
     same_code = benchlog.same_code_as(commit, log)
     return {run for e in benchlog.read(log)
             if (run := run_of(e)) is not None and e["model"] == model
+            and all(e["config"].get(k) == v
+                    for k, v in generation_of(run.scenario)._asdict().items())
             and same_code(e["git_commit"])}

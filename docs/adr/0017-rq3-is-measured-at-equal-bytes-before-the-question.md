@@ -624,3 +624,96 @@ again beside ZipCache.
 attention score is read, and at 70% the one that loses to it is ours. The claim
 the paper makes is therefore the mechanism's: a runtime planner that takes any
 score, not that this score is the best.
+
+---
+
+## Amendment (#216): every RQ3 task again on one commit, and the needles' full set at 32K
+
+#216 runs RQ3's tasks again on the engine of #204, #205 and #213, so that
+every Qwen2.5-1.5B result in the paper comes from one commit. The rules were
+fixed before any run (the owner's decisions, 2026-11-14 and 2026-11-27).
+
+- **Every condition is run again, screening included.** RQ3's summaries
+  pool the latest run of each sample and condition, from whatever commit
+  logged it. A condition that is not run again would therefore come from
+  the commit before. So the needle set, the anchor-fact set and RULER's
+  tasks are screened again at FP16. Each task is then run under every
+  condition it was run under before:
+  - the three score sources at 70% and 80%;
+  - ZipCache's source;
+  - eviction (B7);
+  - static INT8, INT4 and INT2.
+
+  After the runs, each summary's pooled entries are checked to be of one
+  code before any table is filled.
+- **Question-aware: the sources only**, as #150 ran it. Eviction and
+  ZipCache's source stay question-blind (the amendments of #160 and #210).
+- **The needles at 32K: the full set, not a subset.** On the faster engine
+  a 32K turn 1 takes about 20 s, where #156's took about 10 minutes. So the
+  full set of 50 is screened and run at 32256 tokens of haystack, replacing
+  #156's subset of ten. ZipCache's source needs a second FP16 cache for its
+  probed pass. It is tried on one sample first. If it does not fit on
+  6 GiB, the 32K rows go without it and the paper says so.
+- **Continuation fidelity and the anchor-fact dialogue stay at their own
+  lengths:** passages of 2048 tokens, and ten-turn dialogues. Neither has
+  a 32K form, and #216 does not make one.
+- **RULER is run again at 8K and 32K.** ZipCache's source is run at 8K, as
+  in #210; at 32K it is not run, as in #208.
+- **Llama-3.2-1B's runs (#209) are not run again.** Its rows keep
+  their commits, which the paper names.
+
+### As measured (#216)
+
+Every run was logged at one code, the commit 3189e0f and the log-only
+commits after it. Every summary's named entries were checked to be of that
+code before a table was filled. ZipCache's second FP16 cache fitted at 32K,
+so its 32K needle rows were run.
+
+| Summary | Entry |
+|---|---|
+| Needles 8K, question-blind and question-aware | `rq3-summary` `5cac8cf7` |
+| Needles 32K, the full 50 | `rq3-summary` `9de9c876` |
+| Eviction on the needles, 8K / 32K | `rq3-eviction-summary` `09e56353` / `ac65e0d3` |
+| Continuation fidelity | `continuation-summary` `f833a377` |
+| Anchor-fact dialogue, every condition | `anchor-summary` `56ede328` |
+| Eviction in the dialogue | `rq3-eviction-summary` `2f484275` |
+| Recovery | `recovery-summary` `740fa8f6` |
+| Page damage: continuation, needle, anchor | `page-damage-summary` `946aff3c`, `c6267ea1`, `062195e1` |
+| RULER 8K / 32K | `ruler-summary` `353f8471` / `33bad175` |
+
+`anchor-summary` `8f9381dd` was logged first with the source conditions
+only. `56ede328` adds ZipCache's and the static ones, and is the one cited.
+
+- **No result changed direction.** The closing comparisons are:
+  - **Needles at 8K, 80%, question-blind:** semantic 48, uniform 49,
+    p = 1, as before. With the question seen, 49 against 50.
+  - **RULER at 80%:** 123 against 99 at 8K, 39 to 15, p = 0.0015; and 98
+    against 51 at 32K, 60 to 13, p = 2.3e-8. Both are yes, as before.
+- **Needles at 32K, the full 50**, replacing #156's ten: semantic 50,
+  uniform 47 (3 to 0, p = 0.25), random 48, ZipCache 49, static INT2 38.
+  The 80% comparison points to semantic, but not significantly. Eviction
+  answered 19 and 11, against semantic's 50 and 50.
+- **What moved, at the same direction:**
+  - **Static INT2 on the 8K needles:** 41 against #152's 45.
+  - **Anchors:** uniform recalled 45 against 44. Semantic against uniform
+    is now 3 to 0 (p = 0.25), where it was 4 to 0 (p = 0.125). Static INT2,
+    run on the dialogue for the first time, recalled 47.
+  - **RULER at 32K without VT:** 25 to 13 (p = 0.073), against 25 to 10
+    (p = 0.017). It is no longer told apart.
+  - **Page damage on the needles:** ZipCache's rho is 0.049 [0.008, 0.087],
+    an interval clear of zero, against 0.027. The scorer's is 0.032.
+- **At 70%:** semantic is again worse than uniform on RULER: 204 against
+  227 at 8K (12 to 35, p = 0.0011), and 166 against 222 at 32K (5 to 61,
+  p = 2.6e-13). ZipCache answered 243 against semantic's 204 at 8K (41 to
+  2).
+- **Continuation:** at 80%, semantic's KL was 0.028 against uniform's 0.101,
+  lower on 50 of 50 passages. ZipCache's was 0.035, and static INT2's 0.19.
+- **Recovery:** every page was restored from its shadow in at most 0.23 s
+  at 8K. Turn 3 answered 50 of 50 under semantic.
+- **Not run again:**
+  - the quality ablations (#158);
+  - the end-to-end run (#157);
+  - the K grid (#159);
+  - Llama-3.2-1B (#209).
+
+  Their results keep the commits they were logged at.

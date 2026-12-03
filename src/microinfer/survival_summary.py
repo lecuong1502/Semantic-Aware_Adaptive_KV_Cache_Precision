@@ -2,9 +2,10 @@
 
 A run's cell is its condition, B1 to B6 or B8, and its scenario, S1 to S6:
 
-- S1 to S4 are the survival matrix's (#190), three runs a cell, each entry
-  naming its condition, scenario and run. A cell pools the latest entry of
-  each of its runs, so that a repeat stands for the run before it.
+- S1 to S4 are the survival matrix's (#190), three runs a cell in #191 and
+  five in #216, each entry naming its condition, scenario and run. A cell
+  pools the latest entry of each of its runs, so that a repeat stands for
+  the run before it; at_code keeps one code's runs apart from the rest.
 - S5 and S6 are the survival experiment's, one run a cell: S5 a "survival"
   entry of its step, the first logged on S5's generation, and S6 the first
   "pulse-release" entry (#155). The first, because the survival experiment's
@@ -35,7 +36,7 @@ run with no timeline has no figure.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
 from . import contention, pressure_rule, rq3_summary, survival_matrix as matrix
@@ -92,6 +93,15 @@ def cell_of(entry: dict, model: str = MODEL) -> Cell | None:
     condition = config.get("condition") or matrix.condition_of(
         "FP16", config["engine"] == "adaptive", config["score_source"])
     return condition, scenario
+
+
+def at_code(entries: Sequence[dict], same_code: Callable[[str], bool]) -> list[dict]:
+    """`entries` but the runs, "survival" and "pulse-release", logged at a
+    code `same_code` does not accept: a matrix run again on one commit
+    (#216) pooled apart from the runs before it, every other entry, the
+    quality and the perplexity the summary reads, as it was."""
+    return [e for e in entries if e["kind"] not in ("survival", "pulse-release")
+            or same_code(e["git_commit"])]
 
 
 def pool(entries: Sequence[dict], model: str = MODEL) -> dict[Cell, list[dict]]:

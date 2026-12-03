@@ -28,8 +28,9 @@ sys.path.insert(0, str(REPO / "src"))
 from microinfer import benchlog, survival_timeline  # noqa: E402
 from microinfer.footprint import MIB  # noqa: E402
 
-#: Where the runs' recordings are kept.
-RECORDINGS = (REPO / "data" / "survival", REPO / "data" / "survival" / "matrix")
+#: Where the runs' recordings are kept: #216's matrix has a folder of its own.
+RECORDINGS = (REPO / "data" / "survival", REPO / "data" / "survival" / "matrix",
+              REPO / "data" / "survival" / "matrix-216")
 KINDS = ("survival", "pulse-release")
 #: What the contention of two runs is set by: they must agree.
 CONTENTION = ("contention_at", "shortfall_mib", "thresholds")
