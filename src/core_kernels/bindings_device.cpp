@@ -846,7 +846,8 @@ void bind_device(py::module_ &parent)
           },
           "Whether each page of positions holds an FP16 shadow, (layers, "
           "pages_per_layer): the pages an upgrade plan may restore (#106). An "
-          "evicted page's is left unread, and it holds none (#160).")
+          "evicted page's is left unread, and it holds none (#160), as is an "
+          "offloaded one's (#217).")
       .def(
           "evicted",
           [](const KVPages &c)
@@ -856,6 +857,15 @@ void bind_device(py::module_ &parent)
           },
           "Whether each page of positions has been evicted, (layers, "
           "pages_per_layer) (#160).")
+      .def(
+          "offloaded",
+          [](const KVPages &c)
+          {
+            return per_page<bool>(c, [&](microinfer::PageKey key)
+                                  { return c.offloaded(key); });
+          },
+          "Whether each page of positions has been offloaded, (layers, "
+          "pages_per_layer) (#217).")
       .def(
           "page_tiers",
           [](const KVPages &c)
@@ -867,7 +877,8 @@ void bind_device(py::module_ &parent)
           "Every page of positions' tier, (layers, pages_per_layer), as the "
           "page table records it: one call, for a plan (#105). An evicted "
           "page, which the table no longer holds, is evicted_tier, one past "
-          "the lowest tier (#160).")
+          "the lowest tier (#160), and an offloaded one offloaded_tier, one "
+          "past that (#217).")
       .def_property_readonly("capacity_tokens", &KVPages::capacity_tokens)
       .def_property_readonly("page_bytes", &KVPages::page_bytes)
       .def_property_readonly("kv_width", &KVPages::kv_width)
@@ -923,6 +934,14 @@ void bind_device(py::module_ &parent)
            py::arg("layer"), py::arg("page"),
            "Drop a sealed page of positions for good (#160): freed, its "
            "memory back to the driver, and attended to by no query again.")
+      .def("offload", &KVPages::offload,
+           py::call_guard<py::gil_scoped_release>(), py::arg("layer"),
+           py::arg("page"),
+           "Release a sealed page of positions from the device (#217): "
+           "freed, its memory back to the driver, and read from then on at "
+           "FP16 from its shadow in pinned host memory, over PCIe, taken now "
+           "if a downgrade has not taken it. Nothing is lost, and nothing "
+           "moves it again.")
       .def("mask", &KVPages::mask, py::arg("layer"), py::arg("page"),
            "Keep a sealed page of positions, and let no query attend to it: "
            "the reference an eviction is measured against (#160).")
@@ -975,6 +994,8 @@ void bind_device(py::module_ &parent)
   m.attr("shadow_upload_page") = microinfer::kShadowUploadPage;
   // What page_tiers gives an evicted page (#160): controller.EVICTED.
   m.attr("evicted_tier") = microinfer::kTierCount;
+  // And an offloaded page (#217): controller.OFFLOADED.
+  m.attr("offloaded_tier") = microinfer::kOffloadedPlace;
 
   m.def("page_bytes", &KVPages::page_bytes_for, py::arg("page_tokens"),
         py::arg("kv_width"),

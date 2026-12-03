@@ -75,8 +75,12 @@ TIERS = ("FP16", "INT8", "INT4", "INT2")
 #: A page evicted (#160), in a tier map as plan_arrays takes one: one past
 #: the lowest tier, holding no bytes, and moved by no plan.
 EVICTED = len(TIERS)
-#: Where a page of positions is, by its index in a tier map: a tier, or evicted.
-PLACES = (*TIERS, benchlog.EVICTED)
+#: A page offloaded (#217), read from host memory at FP16: one past an
+#: evicted page, holding no device bytes, and moved by no plan.
+OFFLOADED = EVICTED + 1
+#: Where a page of positions is, by its index in a tier map: a tier,
+#: evicted, or offloaded.
+PLACES = (*TIERS, benchlog.EVICTED, benchlog.OFFLOADED)
 #: The headroom kept above YELLOW's threshold once a plan is applied.
 DEFAULT_MARGIN_BYTES = 64 * MIB
 #: The time one batch of moves may take between two decode steps.
@@ -323,9 +327,9 @@ def bytes_given_back(before: np.ndarray, after: np.ndarray, page_bytes: dict[str
 
 
 def place_bytes(page_bytes: dict[str, int]) -> np.ndarray:
-    """What a page holds, by its index in a tier map: each tier's bytes,
-    and an evicted page's, none."""
-    return np.array([*(page_bytes[t] for t in TIERS), 0], dtype=np.int64)
+    """What a page holds of device memory, by its index in a tier map: each
+    tier's bytes, and an evicted or offloaded page's, none."""
+    return np.array([*(page_bytes[t] for t in TIERS), 0, 0], dtype=np.int64)
 
 
 def target_plan_arrays(target_bytes: int, level: Level, scores: np.ndarray, tiers: np.ndarray,
@@ -453,16 +457,17 @@ def _check_plan_inputs(scores: np.ndarray | None, tiers: np.ndarray, positions: 
 def candidates(tiers: np.ndarray, positions: int, page_tokens: int,
                 recency_floor: int) -> np.ndarray:
     """The pages a plan may downgrade: pages of positions whose last position
-    comes before the floor's first, but those evicted. No open page is one,
-    and the partly filled last page never is."""
+    comes before the floor's first, but those evicted or offloaded. No open
+    page is one, and the partly filled last page never is."""
     return (full_pages(tiers, positions, page_tokens, recency_floor)
-            & (tiers != EVICTED))
+            & (tiers < EVICTED))
 
 
 def full_pages(tiers: np.ndarray, positions: int, page_tokens: int,
                recency_floor: int) -> np.ndarray:
     """The pages of positions whose last position comes before the floor's
-    first, held or evicted (#160): what effective bits are taken over."""
+    first, held, evicted (#160) or offloaded (#217): what effective bits are
+    taken over."""
     pages = tiers.shape[1]
     ends = (np.arange(pages) + 1) * page_tokens
     return (tiers >= 0) & (ends <= positions - recency_floor)[None, :]
