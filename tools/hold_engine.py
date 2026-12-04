@@ -4,6 +4,7 @@ memory (#51, #52).
 
     .venv/bin/python tools/hold_engine.py --status hold.json
         [--model qwen2.5-1.5b-instruct] [--context 32768] [--decode-positions 1024]
+        [--labels FIFO]
 
 RQ1's with-engine runs: the engine loads the model, prefills its window less
 --decode-positions at FP16, then decodes continuously, going back to the end
@@ -50,6 +51,15 @@ The status file is rewritten, whole, four times a second:
        what the process still held on the device once the hold had
        released its cache and weights, by NVML: the CUDA context}}
 
+With --labels, the FIFO of a recorder running in a day of natural use
+(#219, tools/record_contention.py --labels), the hold labels its span there:
+it starts when the cache first holds the full context, and ends when the
+hold does, stopped, out of memory or failed, before anything is released.
+The action names the hold's pid (microinfer.contention.hold_action), so
+that the span is replayed with this engine taken off. A --labels that is
+not a FIFO is refused at once; a recorder that is not listening costs the
+hold nothing but the label, and a warning says so.
+
 A reader, the recorder or the scenario driver, knows the engine is ready when
 the state is "decoding", and that the file is stale if t_mono_ns stops
 moving. "stopped" and "out_of_memory" mean the hold ended and its cache and
@@ -67,6 +77,7 @@ import json
 import os
 import re
 import signal
+import stat
 import sys
 import threading
 import time
@@ -78,7 +89,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
 
-from microinfer import Engine, OutOfMemory, nvml  # noqa: E402
+from microinfer import Engine, OutOfMemory, contention, nvml, recorder  # noqa: E402
 from microinfer.engine import DECODING, PREFILLING  # noqa: E402
 
 SEED = 51
@@ -174,6 +185,32 @@ class Status:
             self._write()
 
 
+class HoldLabels:
+    """The hold's span, labelled on a recorder's FIFO (#219): a start once
+    the cache is full, and an end when the hold ends, if it started. A label
+    no recorder takes is warned of, not raised: the hold goes on."""
+
+    def __init__(self, fifo: Path | None):
+        self._fifo, self._action, self.started = fifo, contention.hold_action(os.getpid()), False
+
+    def _send(self, event: str) -> None:
+        try:
+            recorder.send_label(self._fifo, event, self._action)
+        except (recorder.NoRecorder, OSError) as exc:
+            print(f"warning: the hold's {event} label was not taken: {exc}", file=sys.stderr,
+                  flush=True)
+
+    def full(self) -> None:
+        if self._fifo is not None and not self.started:
+            self.started = True
+            self._send(recorder.START)
+
+    def end(self) -> None:
+        if self.started:
+            self.started = False
+            self._send(recorder.END)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--status", type=Path, required=True, help="the JSON status file")
@@ -182,7 +219,14 @@ def main(argv: list[str]) -> int:
                         help="positions held; the model's window by default")
     parser.add_argument("--decode-positions", type=int, default=1024,
                         help="the span decoded again and again after the prompt")
+    parser.add_argument("--labels", type=Path,
+                        help="a recorder's FIFO to label the hold's span on (#219)")
     args = parser.parse_args(argv)
+    if args.labels is not None and not (args.labels.exists()
+                                        and stat.S_ISFIFO(args.labels.stat().st_mode)):
+        parser.error(f"--labels {args.labels} is not a FIFO: start the recorder with "
+                     f"--labels first")
+    labels = HoldLabels(args.labels)
 
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -200,6 +244,8 @@ def main(argv: list[str]) -> int:
     def report(state: str, position: int, token: int | None) -> None:
         nonlocal announced
         status.update(state, position)
+        if state == DECODING and position == context:
+            labels.full()
         if state == DECODING and not announced:
             announced = True
             print(f"ready: prefilled {prompt_positions} positions, decoding", flush=True)
@@ -211,7 +257,10 @@ def main(argv: list[str]) -> int:
         prompt = rng.integers(1000, engine.config.vocab_size - 1000,
                               prompt_positions).astype(np.int32)
         if not stop.is_set():
-            engine.hold(prompt, context=context, stop=stop, report=report)
+            try:
+                engine.hold(prompt, context=context, stop=stop, report=report)
+            finally:
+                labels.end()  # before anything is released
     except OutOfMemory as exc:
         failure = status.record_failure(str(exc))
         # Leaving this block drops the exception, and with its traceback the
