@@ -30,7 +30,9 @@ headroom starts in GREEN, and tools/evaluate_monitor.py runs it beside the
 engine decoding with its monitor on. A **pulse** is a trapezoid the
 simulator plays, not a spike: a spike is what spikes.py finds in a trace.
 #65 applies them to RQ1's recordings replayed on a base that leaves the
-original's headroom (tools/evaluate_monitor.py replay), and summarise pools
+original's headroom (tools/evaluate_monitor.py replay), #219 to the holds of
+a day of natural use replayed the same way, held out from the recordings
+ADR-0013's thresholds were derived from, and summarise pools
 the latest evaluation of each, per workload, for RQ2
 (tools/summarise_monitor.py), at ADR-0013's thresholds and K. #159 runs the
 grid again at other K, and grid_by_persist_polls takes the latest at each.
@@ -284,22 +286,33 @@ def _latest_evaluations(entries, key) -> dict:
     return latest
 
 
+#: The workload of a day of natural use replayed a hold at a time (#219):
+#: recordings the thresholds were not derived from.
+NATURAL_WORKLOAD = "replayed natural use, held out"
+
+
 def summarise(entries) -> dict:
     """RQ2's summary from the benchmark log's `entries`: per workload, the
-    latest "monitor-evaluation" of the grid, and of each recording replayed
-    whole, that no correction supersedes, at ADR-0013's thresholds and K,
-    their counts summed and their latencies pooled, with the sha256 of the
-    entries taken. A replay of part of a recording is left out: it is not
-    that recording's replay; and so is an evaluation at another K (#159):
-    it is not the monitor's."""
+    latest "monitor-evaluation" of the grid, of each recording replayed
+    whole, and of each hold of natural use replayed (#219), that no
+    correction supersedes, at ADR-0013's thresholds and K, their counts
+    summed and their latencies pooled, with the sha256 of the entries
+    taken. A replay of part of a recording is left out: it is not that
+    recording's replay; a hold, from its start to its end, is the whole of
+    what natural use replays. So is an evaluation at another K (#159): it
+    is not the monitor's."""
     def key(e):
         config = e["config"]
-        if config.get("to_s") is None and config["thresholds"] == asdict(DEFAULT):
-            return config["workload"], config.get("recording")
+        if config["thresholds"] != asdict(DEFAULT):
+            return None
+        if config.get("hold") is not None:
+            return config["workload"], config.get("recording"), config["hold"]
+        if config.get("to_s") is None:
+            return config["workload"], config.get("recording"), None
         return None
 
     summary: dict[str, dict] = {}
-    for (workload, _), e in _latest_evaluations(entries, key).items():
+    for (workload, *_), e in _latest_evaluations(entries, key).items():
         into = summary.setdefault(workload, {"entries": [], "latencies_ms": [],
                                              "latencies_polls": [],
                                              **{k: 0 for k in _COUNTS}})

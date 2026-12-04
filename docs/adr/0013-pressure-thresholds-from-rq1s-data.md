@@ -163,3 +163,26 @@ would leave YELLOW where it is.
   if the thresholds move. #237 measured it again after a free stopped scanning
   its tiers (`e2780007…`): 0.39 ms and 16.3 µs a move, a plan of 575 ms, and the
   thresholds stay.
+
+---
+
+## Amendment (#219): a day of natural use is held out from the rule
+
+The consequences above say that more recordings, once logged, change the
+values when the rule runs again. #219's recordings of natural use are the
+exception, decided before they are made. They are the **held-out** test of
+the rule (ADR-0014, amendment #219), and a test that moves what it tests
+would show nothing.
+
+- **The rule reads RQ1's recordings only.** That means the
+  `contention-trace` entries of #55 and #56 (`contention.RQ1_ISSUES`).
+  #219's recordings are logged under `contention.NATURAL_ISSUES`, and the
+  rule never reads them. The thresholds stay where RQ1 put them: RED below
+  512 MiB, YELLOW below 1024 MiB, and K = 3.
+- **The rate still does not enter the rule.** #219 measures how often
+  contention comes, which RQ1 did not. The rule sizes RED by one spike's
+  amplitude and K by its rise. A rate would only say how often that margin
+  is used, and the rule does not depend on that.
+- **Folding them in later** is a decision for a later ticket, made once
+  the held-out result is reported. If it is made, the thresholds are
+  derived again, and every result measured against them is qualified.

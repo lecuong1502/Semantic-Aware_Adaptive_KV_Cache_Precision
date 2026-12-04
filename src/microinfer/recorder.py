@@ -42,7 +42,8 @@ be part of the contention it records. NVML's queries are answered from the
 driver's bookkeeping; they launch nothing on the device.
 
 The device samples are also kept in host memory, for the summary: 40 bytes
-each, about 14 MiB for a two-hour recording at 50 Hz.
+each, in blocks of their own dtype (_Samples), about 7 MiB an hour at 50 Hz,
+so that a recording left running for days (#219) grows by no more.
 
 This is measurement, not inference, so it computes in NumPy on the host
 (ADR-0002, amendment on its scope).
@@ -284,6 +285,32 @@ def _read_trace(path: str | Path, fmt: str) -> tuple[dict, list[list[str]]]:
 # -- recording -----------------------------------------------------------------------------
 
 
+class _Samples:
+    """The device samples a recording keeps for its summary, DEVICE_DTYPE's
+    40 bytes each, in blocks of `block`: a Python tuple a sample would take
+    six times as much."""
+
+    def __init__(self, block: int = 1 << 16):
+        self._block = block
+        self._full: list[np.ndarray] = []
+        self._current = np.empty(block, dtype=DEVICE_DTYPE)
+        self._n = 0
+
+    def append(self, row: tuple) -> None:
+        if self._n == self._block:
+            self._full.append(self._current)
+            self._current, self._n = np.empty(self._block, dtype=DEVICE_DTYPE), 0
+        self._current[self._n] = row
+        self._n += 1
+
+    def __len__(self) -> int:
+        return len(self._full) * self._block + self._n
+
+    def array(self) -> np.ndarray:
+        """Every sample, in the order taken."""
+        return np.concatenate([*self._full, self._current[: self._n]])
+
+
 def record(path: str | Path | None, rate_hz: float = 50.0, *, duration: float | None = None,
            stop: threading.Event | None = None, reader: Reader | None = None,
            meta: dict | None = None, processes_rate_hz: float = 5.0,
@@ -321,7 +348,7 @@ def record(path: str | Path | None, rate_hz: float = 50.0, *, duration: float | 
         if path is not None:
             meta = {**device_meta(), **(meta or {})}
     meta = dict(meta or {})
-    rows: list[tuple] = []
+    rows = _Samples()
     out = None
     streams: list[_SideStream] = []
 
@@ -365,7 +392,7 @@ def record(path: str | Path | None, rate_hz: float = 50.0, *, duration: float | 
                                        else None)]))
     if (st := failed()) is not None:
         raise RuntimeError(f"the {st.what} failed") from st.error
-    samples = np.array(rows, dtype=DEVICE_DTYPE)
+    samples = rows.array()
     summary = {**summarise(samples), "missed": missed, "rate_hz": rate_hz}
     for st in streams:
         summary[st.key] = st.summary

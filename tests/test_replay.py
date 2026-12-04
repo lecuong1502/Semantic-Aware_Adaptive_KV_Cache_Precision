@@ -7,12 +7,14 @@ recording written here, whose every byte is known, and by replaying one on
 the device.
 """
 
+import argparse
 import json
 
 import numpy as np
 import pytest
 
-from microinfer import recorder, replay
+from conftest import load_tool
+from microinfer import contention, evaluation, recorder, replay
 
 MiB = 2**20
 PERIOD_NS = 20_000_000  # 50 Hz
@@ -123,6 +125,51 @@ def test_a_recording_becomes_what_the_others_held_and_a_replay_is_compared_with_
         labels.row(10**12 + int(at_s * 1e9), 0.0, event, action)
     labels.close({"labels": 6, "rejected": 0})
     assert replay.scenario_start_s(path) == pytest.approx(1.5)
+
+
+def test_each_hold_of_a_day_of_natural_use_is_a_window_to_replay(tmp_path):
+    """A day of natural use labels each span the engine held its cache full
+    (#219): the k-th is replayed from its start to its end, the engine its
+    labels name taken off. A hold never ended runs to the last process
+    sample that lists its pid."""
+    path = tmp_path / "day.csv.gz"
+    write_recording(path)
+    recorder.companion(path, ".hold.json").unlink()  # natural use names its pid in labels
+    labels = recorder._TraceWriter(recorder.labels_path(path), recorder.LABEL_FORMAT, {},
+                                   recorder.LABEL_COLUMNS)
+    for at_s, event in ((5.0, recorder.START), (12.0, recorder.END), (14.0, recorder.START)):
+        labels.row(10**12 + int(at_s * 1e9), 0.0, event, contention.hold_action(42))
+    labels.close({"labels": 3, "rejected": 0})
+
+    first = replay.held_span(path, 1)
+    assert first == replay.HeldSpan(42, 5.0, 12.0)
+    assert replay.held_span(path, 2) == replay.HeldSpan(42, 14.0, pytest.approx(19.8))
+    held = replay.held(path, start_s=first.start_s, end_s=first.end_s,
+                       engine_pid=first.engine_pid)
+    assert held.engine_pid == 42 and held.t_s[-1] == pytest.approx(7.0, abs=0.02)
+    assert held.bytes.max() == 200 * MiB  # the others' spike, the engine's growth off
+    for k in (0, 3):
+        with pytest.raises(ValueError, match="holds 2"):
+            replay.held_span(path, k)
+
+    # The monitor's evaluation replays a hold whole, as natural use's own
+    # workload, the engine its labels name taken off.
+    tool = load_tool("evaluate_monitor")
+    workload = tool.ReplayWorkload(argparse.Namespace(recording=path, hold=1, start_s=None,
+                                                      end_s=None))
+    config = workload.config()
+    assert config["workload"] == evaluation.NATURAL_WORKLOAD
+    assert (config["hold"], config["from_s"], config["to_s"], config["engine_pid"]) == \
+        (1, 5.0, 12.0, 42)
+    assert workload.leave_bytes() == held.headroom_bytes
+    with pytest.raises(SystemExit):  # a hold is its own window
+        tool.main(["replay", "--recording", str(path), "--hold", "1", "--from", "6",
+                   "--out", str(tmp_path / "replay.csv.gz"), "--issue", "219"])
+    assert not (tmp_path / "replay.csv.gz").exists()
+
+    recorder.labels_path(path).unlink()
+    with pytest.raises(ValueError, match="holds 0"):
+        replay.held_span(path, 1)
 
 
 def test_a_replay_on_the_device_is_recorded_with_the_schedule_in_place(tmp_path):

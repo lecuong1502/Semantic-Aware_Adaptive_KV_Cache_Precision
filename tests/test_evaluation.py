@@ -138,12 +138,13 @@ def test_the_grid_schedule_takes_a_base_then_each_cell_in_turn_and_is_scored_per
 
 
 def entry(sha, workload, recording=None, latencies=(), missed=0, false=0, to_s=None,
-          persist_polls=DEFAULT.persist_polls):
+          persist_polls=DEFAULT.persist_polls, hold=None):
     """A monitor-evaluation entry, its thresholds ADR-0013's but for K."""
     thresholds = asdict(replace(DEFAULT, persist_polls=persist_polls))
     return {"sha256": sha, "kind": "monitor-evaluation", "git_commit": f"commit-{sha}",
             "config": {"workload": workload, "recording": recording, "to_s": to_s,
-                       "thresholds": thresholds, "amplitudes_mib": [768, 1152]},
+                       "thresholds": thresholds, "amplitudes_mib": [768, 1152],
+                       **({} if hold is None else {"hold": hold})},
             "results": {"overall": {"episodes": len(latencies) + missed,
                                     "detectable": len(latencies) + missed,
                                     "latencies_ms": list(latencies),
@@ -178,6 +179,28 @@ def test_the_summary_pools_the_latest_uncorrected_evaluation_of_each_workload():
     assert replays["entries"] == ["d", "e"] and replays["episodes"] == 3
     assert replays["false_positives"] == 1
     assert replays["latency_ms"]["median"] == 150 and replays["latency_ms"]["max"] == 170
+
+
+def test_natural_use_is_summarised_a_hold_at_a_time_apart_from_rq1():
+    """A day of natural use is replayed a hold at a time, each from its
+    start to its end (#219): the latest replay of each hold enters the
+    summary, under a workload of its own, though none runs to the
+    recording's end; a replay of part of a hold has no hold to name."""
+    natural = evaluation.NATURAL_WORKLOAD
+    entries = [
+        entry("a", natural, "day1.csv.gz", latencies=[300], to_s=900.0, hold=1),
+        entry("b", natural, "day1.csv.gz", latencies=[100], to_s=900.0, hold=1),
+        entry("c", natural, "day1.csv.gz", latencies=[120, 140], to_s=3000.0, hold=2),
+        entry("d", natural, "day2.csv.gz", missed=1, false=1, to_s=500.0, hold=1),
+        entry("e", natural, "day2.csv.gz", latencies=[9], to_s=200.0),
+        entry("f", "replayed RQ1 recording", "r1.csv.gz", latencies=[110]),
+    ]
+    s = evaluation.summarise(entries)
+    assert s["replayed RQ1 recording"]["entries"] == ["f"]
+    held_out = s[natural]
+    assert held_out["entries"] == ["b", "c", "d"] and held_out["episodes"] == 4
+    assert held_out["missed_detectable"] == 1 and held_out["false_positives"] == 1
+    assert held_out["latency_ms"]["max"] == 140
 
 
 def test_the_grid_at_each_k_is_its_latest_uncorrected_evaluation():

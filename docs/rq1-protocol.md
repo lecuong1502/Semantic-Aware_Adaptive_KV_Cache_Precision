@@ -146,6 +146,71 @@ labels. Work, browse and watch as you normally would:
 An unlabelled recording is reported as rates per hour of recorded time,
 once there are at least ten minutes of it.
 
+## A day of natural use (#219)
+
+One or more working days of ordinary use, recorded unattended, with the
+engine held at 32K positions for part of the time. It measures how often
+contention comes, and gives the monitor recordings its thresholds were not
+derived from (ADR-0013 and ADR-0014, amendments #219). There is no script
+and no action labels. Use the machine as you normally would, with the
+applications open that you normally have open.
+
+- **Commit first**, as for every run. The analysis refuses a dirty tree.
+- **No other GPU work of the project's** on recording days. Whatever it
+  took would count as contention.
+- **Keep the laptop awake and its lid open.** Suspend stops the monotonic
+  clock, and a resumed recording would join the two sides of the sleep
+  as if no time had passed. `systemd-inhibit` below blocks sleep and idle
+  suspend. The lid switch ignores it by default, so keep the lid open.
+
+Start the recorder in the morning, in a terminal of its own, a file a day:
+
+```
+mkdir -p data/natural
+systemd-inhibit --what=sleep:idle --why="recording contention (#219)" \
+    .venv/bin/python tools/record_contention.py \
+    --out data/natural/day-$(date +%F-%H%M).csv.gz --labels data/natural/labels.fifo
+```
+
+It writes about 3.3 MB an hour and keeps about 7 MiB an hour in host memory.
+Stop it with Ctrl+C at the end of the day, after any hold, so that the
+hold's end labels are recorded. It closes its files as complete.
+If it stops on its own, start it again: the time in the name makes a new
+file, and it refuses one that exists.
+
+To hold the engine, in another terminal, while the recorder runs:
+
+```
+.venv/bin/python tools/hold_engine.py --status data/natural/hold-status.json \
+    --labels data/natural/labels.fifo
+```
+
+The hold labels its whole run on the recorder, so that its own spikes are
+not counted as contention, and its held span once its cache holds the full
+32K positions, about a minute after it starts. It ends the span when you stop it
+with Ctrl+C, or when it runs out of memory (exit code 3; start another if you
+like). Hold it two to four times a day, 20 to 40 minutes each, while you
+work as usual. Each held minute costs a minute of replay on the GPU.
+
+Afterwards, on a committed tree, analyse each day once. This prints its held
+spans, numbered from 1. Then commit the log and pool the rate:
+
+```
+.venv/bin/python tools/analyse_contention.py --issue 219 data/natural/day-*[0-9].csv.gz
+git add experiments/logs/benchmark.jsonl && git commit -m "Log the days of natural use (#219)"
+.venv/bin/python tools/summarise_contention.py --issue 219 --natural
+```
+
+Then replay every hold of every day, on an idle desktop as for #65, and
+summarise the monitor's evaluations, which adds natural use's row to RQ2's
+table:
+
+```
+.venv/bin/python tools/evaluate_monitor.py replay --recording data/natural/day-<name>.csv.gz \
+    --hold <k> --out data/monitor/natural-<name>-hold<k>.csv.gz --issue 219
+.venv/bin/python tools/summarise_monitor.py --issue 219
+```
+
 ## Stopping a run
 
 - **Ctrl+C once** ends the span under way with its end label, closes every

@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 
 from conftest import require_model
-from microinfer import Engine, nvml
+from microinfer import Engine, contention, nvml, recorder
 
 REPO = Path(__file__).resolve().parent.parent
 TOOL = REPO / "tools" / "hold_engine.py"
@@ -159,6 +159,58 @@ def test_the_tool_reports_its_state_every_second_and_gives_everything_back(tmp_p
             print(err, file=sys.stderr)
     assert read_status(status)["state"] == "stopped"
     assert proc.pid not in {p.pid for p in nvml.processes()}
+
+
+def test_a_hold_labels_its_span_on_a_listening_recorder(tmp_path):
+    """In a day of natural use (#219), the hold tells the recorder when it
+    runs, and when its cache is full and when it ends, naming its pid, so
+    that its spikes are set apart and the held span can be replayed with
+    the engine taken off. A --labels that is not a FIFO is
+    refused before anything loads."""
+    trace, fifo = tmp_path / "day.csv.gz", tmp_path / "labels.fifo"
+    refused = subprocess.run([sys.executable, str(TOOL), "--status", str(tmp_path / "h.json"),
+                              "--labels", str(fifo)], capture_output=True, text=True,
+                             timeout=60)
+    assert refused.returncode == 2 and "FIFO" in refused.stderr
+    require_model(MODEL)
+
+    stop = threading.Event()
+    recording = threading.Thread(target=recorder.record, args=(trace, 50.0), kwargs={
+        "stop": stop, "reader": lambda: (2**30, 2**30), "labels": fifo})
+    recording.start()
+    status = tmp_path / "hold.json"
+    deadline = time.monotonic() + 10
+    while not fifo.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    proc = subprocess.Popen([sys.executable, str(TOOL), "--model", MODEL, "--context", "1024",
+                             "--decode-positions", "128", "--status", str(status),
+                             "--labels", str(fifo)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            s = read_status(status)
+            if s is not None and s["held_positions"] == 1024 and s["position"] < 1024:
+                break  # rewound: the cache was full a pass ago
+            time.sleep(0.1)
+        full_ns = time.monotonic_ns()
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=60) == 0
+        stopped_ns = time.monotonic_ns()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.communicate(timeout=10)
+        stop.set()
+        recording.join()
+    _, labels = recorder.read_labels(recorder.labels_path(trace))
+    (hold,) = contention.holds(labels)
+    assert hold.pid == proc.pid
+    assert hold.start_ns < full_ns < hold.end_ns < stopped_ns
+    # Its run spans the held span, from before the load to the exit.
+    assert list(zip(labels["event"], labels["action"])) == [
+        ("start", contention.run_action(proc.pid)), ("start", contention.hold_action(proc.pid)),
+        ("end", contention.hold_action(proc.pid)), ("end", contention.run_action(proc.pid))]
 
 
 #: Another process that takes every granule the device has, and goes on

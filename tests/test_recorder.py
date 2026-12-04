@@ -70,6 +70,22 @@ def test_a_recording_reads_back_what_was_sampled(tmp_path):
     assert "processes" not in stats and not recorder.processes_path(path).exists()
 
 
+def test_samples_kept_for_the_summary_take_forty_bytes_each_across_blocks():
+    """A day at 50 Hz is four million samples (#219): kept as Python tuples,
+    about 240 bytes each, a recording would grow by a gigabyte a day. They
+    are kept in blocks of the device rows' own dtype, and read back whole
+    and in order across a block's end."""
+    kept = recorder._Samples(block=4)
+    assert len(kept.array()) == 0 and kept.array().dtype == recorder.DEVICE_DTYPE
+    for i in range(10):
+        kept.append((i, i / 2, 3 * i, 4 * i, 5))
+    out = kept.array()
+    assert len(kept) == len(out) == 10 and out.dtype == recorder.DEVICE_DTYPE
+    np.testing.assert_array_equal(out["t_mono_ns"], np.arange(10))
+    np.testing.assert_array_equal(out["used_bytes"], 4 * np.arange(10))
+    assert recorder.DEVICE_DTYPE.itemsize == 40
+
+
 def test_the_schedule_holds_its_rate_without_drift():
     """Deadlines are absolute: a slow sample delays only itself. Over a second
     at 100 Hz the count is the rate times the time, and the mean period is
@@ -347,6 +363,13 @@ def test_a_killed_recorder_leaves_a_readable_file(tmp_path):
     meta, samples = recorder.read(path)
     assert not meta["complete"]
     assert len(samples) >= 60 and np.all(samples["free_bytes"] > 0)
+    # Started again with the same --out, as after a crash in a day of
+    # natural use (#219), it refuses rather than overwrite what was kept.
+    kept = path.read_bytes()
+    again = subprocess.run([sys.executable, str(TOOL), "--out", str(path)],
+                           capture_output=True, text=True, timeout=60)
+    assert again.returncode == 2 and "exists" in again.stderr
+    assert path.read_bytes() == kept
 
 
 def test_labels_from_another_process_survive_a_killed_recorder(tmp_path):

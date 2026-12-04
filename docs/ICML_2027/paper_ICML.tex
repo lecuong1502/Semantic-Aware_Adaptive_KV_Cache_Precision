@@ -485,7 +485,12 @@ once is not enough. \textbf{It is large:} a median of 154\,MiB, a P90 of
 named a process for 44 spikes, mostly the browser's GPU process
 (Figure~\ref{fig:spikes}). Beside the
 engine at 32K the lowest headroom was 377\,MiB: contention brings a long
-session within a few hundred MiB of failure.
+session within a few hundred MiB of failure. \textbf{How often:} recorded
+unattended through 1.6 hours of one user's ordinary evening, the engine holding
+32K positions for 86 minutes of it, contention came 3.8 times an hour: 2.5
+lasting drops of 200 to 216\,MiB, each the browser's GPU process, and 1.3
+recovered spikes of 72 and 94\,MiB. The engine's own spikes, labelled, were set
+apart; headroom beside it stayed above 1176\,MiB.
 
 \subsection{RQ2: Detecting Pressure}
 \label{sec:detection}
@@ -499,13 +504,15 @@ shorter than $K+1$ polls and a sample, 220\,ms, are counted apart. While
 Qwen2.5-1.5B held a generation, a contention simulator, a process of its own
 taking memory through the engine's allocator (Appendix~\ref{app:simulator}),
 played a grid of 36 pulse shapes three times each, or replayed RQ1's five
-with-engine recordings.
+with-engine recordings, or the hold of natural use, recorded after the
+thresholds were set.
 
 \begin{table}[t]
 \caption{The monitor against the recorder's truth: true RED episodes, those long
 enough to catch, false negatives (FN), false negatives shorter than $K+1$
-polls, false positives (FP), and detection latency, median / max. Every
-catchable episode was caught, with no false positive.}
+polls, false positives (FP), and detection latency, median / max. Natural use
+was held out from the rule that set the thresholds. Every catchable episode was
+caught, with no false positive.}
 \label{tab:detection}
 \centering
 \small
@@ -516,13 +523,16 @@ Workload & RED & Catchable & FN & FN${<}K$ & FP & Latency (ms) \\
 \midrule
 Synthetic grid & 68 & 57 & 0 & 5 & 0 & 116 / 236 \\
 RQ1 replayed & 30 & 27 & 0 & 0 & 0 & 114 / 143 \\
+Natural use, held out & 0 & 0 & 0 & 0 & 0 & -- \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
 \end{table}
 
 Over the 84 catchable episodes there were no false negatives and no false
-positives (Table~\ref{tab:detection}). Detection took two to three polls, at
+positives (Table~\ref{tab:detection}). The held-out hold, 86 minutes, held no
+true RED episode, its replayed headroom no lower than 1179\,MiB, and the monitor
+stayed GREEN throughout: it tests false positives only. Detection took two to three polls, at
 most 236\,ms, against a median spike rise of 1.09\,s. The five false negatives
 under $K$, episodes of 100 to 200\,ms, came from pulses with a sheer edge and a
 0.1 or 0.2\,s plateau, or a 0.25\,s ramp and a 0.1\,s plateau: shorter than
@@ -956,8 +966,9 @@ fidelity, the needle set, RULER at 8K and S5 once; the survival matrix, the
 correlation and the 32K results are of Qwen2.5 with two.
 \textbf{Simulated contention.} RQ2 uses a simulator that takes memory but no
 compute, isolating the variable studied; replays reproduce their originals to
-within tens of MiB. \textbf{Rate.} RQ1 characterises the size and speed of
-contention, not how often it occurs over a working day. \textbf{Few runs.}
+within tens of MiB. \textbf{Rate.} The rate is from 1.6 hours of one evening, mostly a
+browser, not a working day of other applications; of its six spikes, one, not
+attributed, came while the engine loaded and may be its own. \textbf{Few runs.}
 Survival is five runs a cell in four scenarios and one in the step and the
 release, which bound a rate only loosely and cannot tell the score sources
 apart; offloaded pages do not return to the device here, so offload ran the step

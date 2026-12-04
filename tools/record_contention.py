@@ -65,6 +65,8 @@ def main(argv: list[str]) -> int:
             args.duration = 60.0
     elif args.out is None:
         parser.error("--out is required unless calibrating")
+    elif args.out.exists():
+        parser.error(f"{args.out} exists; a recording does not overwrite another")
 
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
