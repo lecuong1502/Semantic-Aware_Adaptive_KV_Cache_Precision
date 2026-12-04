@@ -869,3 +869,21 @@ of those recordings is made.
     Python tuples, about 240 bytes each.
   - Analysing a ten-hour recording takes about 20 s and 1.5 GB of host
     memory, measured on a synthetic trace of that length.
+- **As measured.** The owner recorded 1.6 hours of an ordinary evening,
+  two recordings, the engine held at 32K positions for 86 minutes of the
+  second (benchmark log, `contention-rate-summary` and `monitor-summary`
+  of issue 219).
+  - The rate: 3.8 spikes an hour, six in all. Four, 2.5 an hour, were
+    lasting drops of 200 to 216 MiB, each the browser's GPU process. Two,
+    1.3 an hour, recovered, of 72 and 94 MiB, neither attributed. The
+    engine's four spikes while it loaded were labelled and set apart.
+  - The 94 MiB spike came 30 s into the engine's run, before its hold,
+    and no process gained a quarter of it. It may be the engine's own,
+    too brief for the 5 Hz processes stream. The rules were fixed before
+    the recordings, so it stays counted, and the paper names it.
+  - The held span, replayed, held no true RED episode. Its headroom never
+    fell below 1179 MiB, and the original's below 1176 MiB, above YELLOW
+    too. The monitor stayed GREEN throughout, with no false positive. The
+    row tests false positives only, as foreseen above.
+  - The footprint over natural use: 2.62 MB an hour of device trace and
+    0.79 MB of processes stream, 3.4 MB in all, as estimated from RQ1's.
