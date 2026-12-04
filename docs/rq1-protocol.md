@@ -173,7 +173,8 @@ systemd-inhibit --what=sleep:idle --why="recording contention (#219)" \
 ```
 
 It writes about 3.3 MB an hour and keeps about 7 MiB an hour in host memory.
-Stop it with Ctrl+C at the end of the day. It closes its files as complete.
+Stop it with Ctrl+C at the end of the day, after any hold, so that the
+hold's end labels are recorded. It closes its files as complete.
 If it stops on its own, start it again: the time in the name makes a new
 file, and it refuses one that exists.
 
@@ -195,7 +196,7 @@ Afterwards, on a committed tree, analyse each day once. This prints its held
 spans, numbered from 1. Then commit the log and pool the rate:
 
 ```
-.venv/bin/python tools/analyse_contention.py --issue 219 data/natural/day-*.csv.gz
+.venv/bin/python tools/analyse_contention.py --issue 219 data/natural/day-*[0-9].csv.gz
 git add experiments/logs/benchmark.jsonl && git commit -m "Log the days of natural use (#219)"
 .venv/bin/python tools/summarise_contention.py --issue 219 --natural
 ```
