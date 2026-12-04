@@ -70,6 +70,22 @@ def test_a_recording_reads_back_what_was_sampled(tmp_path):
     assert "processes" not in stats and not recorder.processes_path(path).exists()
 
 
+def test_samples_kept_for_the_summary_take_forty_bytes_each_across_blocks():
+    """A day at 50 Hz is four million samples (#219): kept as Python tuples,
+    about 240 bytes each, a recording would grow by a gigabyte a day. They
+    are kept in blocks of the device rows' own dtype, and read back whole
+    and in order across a block's end."""
+    kept = recorder._Samples(block=4)
+    assert len(kept.array()) == 0 and kept.array().dtype == recorder.DEVICE_DTYPE
+    for i in range(10):
+        kept.append((i, i / 2, 3 * i, 4 * i, 5))
+    out = kept.array()
+    assert len(kept) == len(out) == 10 and out.dtype == recorder.DEVICE_DTYPE
+    np.testing.assert_array_equal(out["t_mono_ns"], np.arange(10))
+    np.testing.assert_array_equal(out["used_bytes"], 4 * np.arange(10))
+    assert recorder.DEVICE_DTYPE.itemsize == 40
+
+
 def test_the_schedule_holds_its_rate_without_drift():
     """Deadlines are absolute: a slow sample delays only itself. Over a second
     at 100 Hz the count is the rate times the time, and the mean period is
