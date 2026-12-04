@@ -751,3 +751,42 @@ allocation fails.
         --scenarios S5 --runs 1 --out-dir data/survival/matrix-218
     .venv/bin/python tools/survival_matrix.py --issue 218 --conditions R1 R2 \
         --scenarios S1 --out-dir data/survival/matrix-218
+
+### As measured (#218)
+
+Twelve runs on Qwen2.5-1.5B: S5 one run each at `5494bea`, S1 five runs
+each at `059f83a`, which changed only the log. The summary is
+`survival-summary` `4b7393d1`.
+
+- **Every run completed.** B1 completed none of the same cells. Each run
+  restarted once, from FP16 to INT8. INT8 fitted every time, and the
+  cache, at about half its bytes, outlasted every later pulse. No run
+  reached INT4.
+- **The stall.**
+  - R1 failed while decoding at 26,464 to 27,776 positions in S1. It
+    prefilled again in 12.6 to 13.3 s and stalled 12.6 to 13.4 s.
+  - R2 failed at 26,752 to 27,776 positions. It spilled in 0.59 to 0.74 s,
+    re-admitted in 1.9 to 2.2 s, and stalled 2.7 to 3.2 s.
+  - In S5 the failure came while prefilling, at 20,992 and 21,504
+    positions. R1 stalled 9.2 s and R2 2.7 s.
+  - In #216's S1, B6 applied its downgrade plans in 7 ms at the median and
+    0.36 s at most. No batch of B4's, B5's or B6's plans there, restores
+    included, took over 0.33 s.
+- **Quality.** Over S1, R1 held 13.20 effective bits and R2 12.99, at FP16
+  for 59 to 62% of the session. By the curve above, their KL was 8 to
+  9 × 10⁻⁶. The adaptive engines in the same cells held 10.7 to 11.4 bits
+  at a KL of 0.053 to 0.059. Under S1 a restart loses less than a plan
+  does. One tier down for the whole cache sufficed, where a plan takes the
+  pages it chooses to INT2. What the restart pays is the stall, and a
+  cache that never returns to FP16.
+- **Free memory at the failure.** It differed with the response. R1 read
+  it at once, inside the pulse that failed it, at 751 to 803 MiB. R2 read
+  it after the 0.6 s copy, by which time S1's shorter pulses had passed,
+  at 2033 to 2111 MiB. Both chose INT8.
+- **Not measured.**
+  - Repeated failures: no run restarted twice.
+  - R2's own quality: the curve is an estimate that its pages before the
+    failure, computed at FP16, likely beat.
+  - The adaptive engine's longest step: it is logged from this code on.
+    #216's runs predate it, so the comparison is with their plans'
+    application times.
