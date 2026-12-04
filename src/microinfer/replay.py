@@ -46,6 +46,12 @@ held, and states whether it is within these bounds:
   only by chance, and a lasting drop missed moves the baseline every later
   spike is found against.
 
+**A day of natural use is replayed a hold at a time** (#219). There the
+engine was held for part of the day, its spans labelled with its pid
+(contention.holds), and hold_window gives the k-th as a window: from its
+cache's being full to its end, its engine taken off. Outside a hold the
+headroom is the engine's own, not contention's, and nothing is replayed.
+
 The desktop is part of both device traces, so what it does during a replay
 counts as error. Where the replay's processes stream is given, compare()
 also says how far the simulator's own memory strayed from the schedule, and
@@ -67,10 +73,11 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
-from . import nvml, patterns, recorder, spikes
+from . import contention, nvml, patterns, recorder, spikes
 from .contention import spread
 from .footprint import MIB
 from .schedule import Schedule
@@ -206,6 +213,41 @@ def scenario_start_s(path: str | Path) -> float:
     after = int(prefilled.max()) if len(prefilled) else int(samples["t_mono_ns"][0])
     starts = t[(event == recorder.START) & (action != ENGINE_PREFILL) & (t >= after)]
     return (int(starts.min() if len(starts) else after) - int(samples["t_mono_ns"][0])) / 1e9
+
+
+class HoldWindow(NamedTuple):
+    """A hold of the engine in a recording of natural use, as a window to
+    replay (#219): its pid, and its start and end in seconds from the
+    recording's first sample."""
+
+    engine_pid: int
+    start_s: float
+    end_s: float
+
+
+def hold_window(path: str | Path, k: int) -> HoldWindow:
+    """The `k`-th hold, from 1, of the recording at `path` (#219), as its
+    labels mark it (contention.holds): from its cache's being full to its
+    end, or, a hold never ended, to the last process sample that lists its
+    pid. Raises ValueError for a hold the recording does not have."""
+    path = Path(path)
+    labels_path = recorder.labels_path(path)
+    found = contention.holds(recorder.read_labels(labels_path)[1]
+                             if labels_path.exists() else None)
+    if not 1 <= k <= len(found):
+        raise ValueError(f"{path.name} holds {len(found)} times; there is no hold {k}")
+    hold = found[k - 1]
+    _, samples = recorder.read(path)
+    t0 = int(samples["t_mono_ns"][0])
+    end_ns = hold.end_ns
+    if end_ns is None:
+        _, _, procs = recorder.read_processes(recorder.processes_path(path))
+        listed = procs["t_mono_ns"][procs["pid"] == hold.pid]
+        if not len(listed):
+            raise ValueError(f"hold {k} of {path.name} was never ended, and no process "
+                             f"sample lists its pid, {hold.pid}")
+        end_ns = int(listed.max())
+    return HoldWindow(hold.pid, (hold.start_ns - t0) / 1e9, (end_ns - t0) / 1e9)
 
 
 def engine_residual(path: str | Path, *, start_s: float = 0.0, end_s: float | None = None,

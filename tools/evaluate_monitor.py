@@ -6,6 +6,8 @@
         [--repeats 3] [--gap 3] [--start-headroom 1536] [--persist-polls 3]
     .venv/bin/python tools/evaluate_monitor.py replay --recording data/rq1/scenario-with-r1.csv.gz
         --out data/monitor/replay-with-r1.csv.gz --issue 65 [--from S] [--to S]
+    .venv/bin/python tools/evaluate_monitor.py replay --recording data/natural/day1.csv.gz
+        --hold 1 --out data/monitor/replay-day1-hold1.csv.gz --issue 219
     .venv/bin/python tools/evaluate_monitor.py rescore --out data/monitor/grid-k1.csv.gz --issue 159
 
 Either way the engine holds a generation (Engine.hold) with its pressure
@@ -141,9 +143,13 @@ class ReplayWorkload:
 
     def __init__(self, args):
         self.args = args
-        if args.start_s is None:
+        engine_pid = None
+        if args.hold is not None:
+            engine_pid, args.start_s, args.end_s = replay.hold_window(args.recording, args.hold)
+        elif args.start_s is None:
             args.start_s = replay.scenario_start_s(args.recording)
-        self.original = replay.held(args.recording, start_s=args.start_s, end_s=args.end_s)
+        self.original = replay.held(args.recording, start_s=args.start_s, end_s=args.end_s,
+                                    engine_pid=engine_pid)
 
     def leave_bytes(self) -> int:
         return self.original.headroom_bytes
@@ -156,10 +162,12 @@ class ReplayWorkload:
 
     def config(self) -> dict:
         a = self.args
+        natural = {} if a.hold is None else {"workload": evaluation.NATURAL_WORKLOAD,
+                                             "hold": a.hold}
         return {"workload": "replayed RQ1 recording", "recording": a.recording.name,
                 "recording_sha256": benchlog.file_sha256(a.recording),
                 "from_s": a.start_s, "to_s": a.end_s, "engine_pid": self.original.engine_pid,
-                "original_headroom_mib": self.original.headroom_bytes / MIB}
+                "original_headroom_mib": self.original.headroom_bytes / MIB, **natural}
 
     def results(self, started: int, end: int, episodes, events, thresholds) -> dict:
         # The original's own true RED, over the samples replayed.
@@ -211,7 +219,13 @@ def main(argv: list[str]) -> int:
     replay_args.add_argument("--to", dest="end_s", type=float,
                              help="the same; its end if omitted, and only a replay to the "
                                   "end enters the summary")
+    replay_args.add_argument("--hold", type=int,
+                             help="the hold of a day of natural use to replay, from 1 (#219): "
+                                  "its own window, so not with --from or --to")
     args = parser.parse_args(argv)
+    if getattr(args, "hold", None) is not None and (args.start_s is not None
+                                                    or args.end_s is not None):
+        parser.error("--hold replays the hold's own window; drop --from and --to")
     if args.workload == "rescore":
         return rescore(parser, args)
     k = getattr(args, "persist_polls", monitor.DEFAULT.persist_polls)  # the grid's alone
