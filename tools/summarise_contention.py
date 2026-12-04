@@ -2,6 +2,7 @@
 """Summarise RQ1's recordings, and the machine they were made on (#186).
 
     .venv/bin/python tools/summarise_contention.py --issue 186
+    .venv/bin/python tools/summarise_contention.py --issue 219 --natural
 
 Pools the spikes of every RQ1 recording in the benchmark log
 (microinfer.contention.pooled): amplitude and rise time at P10, median, P90
@@ -11,7 +12,16 @@ its entry's hash and its trace's, and the threshold their spikes were
 found at, beside the host: the CPU, its cores and threads, host memory, the
 CUDA toolkit of the nvcc on the PATH, and the Linux release. The GPU and its
 driver are in every entry's environment already. Prints both as
-tables for the thesis. Refuses a dirty tree.
+tables for the thesis.
+
+With --natural, the recordings of natural use instead (#219,
+microinfer.contention.pooled_rate), RQ1's left out: the contention per hour
+of all their recorded time, recovered spikes and lasting drops apart, with
+their amplitudes, the engine's own spikes and those cut off counted apart.
+Logged as a "contention-rate-summary" entry naming each recording, and
+printed as a table for the paper's rate.
+
+Refuses a dirty tree.
 """
 
 from __future__ import annotations
@@ -54,12 +64,16 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--issue", type=int, required=True)
     parser.add_argument("--log", type=Path, default=benchlog.DEFAULT_LOG)
+    parser.add_argument("--natural", action="store_true",
+                        help="the rate over the recordings of natural use (#219), not RQ1")
     args = parser.parse_args(argv)
     if benchlog.environment(args.log)["git_dirty"]:
         parser.error("tracked files have uncommitted changes; commit first, so that the "
                      "entry names the code that produced it")
     benchlog.verify(args.log)  # the hashes the summary names are of the entries as appended
 
+    if args.natural:
+        return natural(parser, args)
     entries = list(contention.logged_recordings(args.log))
     if not entries:
         parser.error("no RQ1 recording in the log")
@@ -84,6 +98,33 @@ def main(argv: list[str]) -> int:
     print(f"\nCPU: {machine['cpu']}, {machine['cores']} cores, {machine['threads']} threads; "
           f"host memory {machine['memory_bytes'] / 2**30:.1f} GiB; "
           f"CUDA toolkit {machine['cuda_toolkit']}; Linux {machine['linux_release']}")
+    return 0
+
+
+def natural(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """The rate of natural use (#219): logged, and printed as a table."""
+    entries = list(contention.logged_recordings(args.log, contention.NATURAL_ISSUES))
+    if not entries:
+        parser.error("no recording of natural use in the log")
+    rates = contention.pooled_rate(entries)
+    benchlog.append("contention-rate-summary", model=None, context_length=None,
+                    precision_tiers=None,
+                    config={"issue": args.issue, "issues": list(contention.NATURAL_ISSUES),
+                            "threshold_mib": sorted({e["config"]["threshold_mib"]
+                                                     for e in entries})},
+                    results=rates, log=args.log)
+
+    print(f"{len(entries)} recordings, {rates['recorded_hours']:.2f} h recorded, "
+          f"{sum(r['holds'] for r in rates['recordings'])} holds; the engine's own spikes "
+          f"{rates['engine_spikes']}, cut off {rates['censored']}\n")
+    print("| Spikes | Per hour | n | P10 | Median | P90 | Max (MiB) |\n|---|---|---|---|---|---|---|")
+    for name, key in (("All", "spikes"), ("Recovered", "recovered"),
+                      ("Lasting drops", "lasting")):
+        p = rates["amplitude_mib"][key]
+        cells = ("- | - | - | -" if p is None else
+                 " | ".join(f"{p[k]:.0f}" for k in ("p10", "median", "p90", "max")))
+        print(f"| {name} | {rates['per_hour'][key]:.2f} | {0 if p is None else p['n']} "
+              f"| {cells} |")
     return 0
 
 

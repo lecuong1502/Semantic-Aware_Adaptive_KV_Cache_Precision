@@ -6,7 +6,10 @@
 For each recording (microinfer.contention): its spikes, each attributed to
 the process most responsible; the distributions per labelled action, or the
 rates per hour of a passive session; and the spike counts at 32, 64 and
-128 MiB. Each recording is one benchmark-log entry carrying the sha256 of
+128 MiB. A day of natural use (#219) is a passive session whose labels mark
+only where the engine was held: its rate sets the engine's own spikes
+apart, and its holds are listed for the monitor's replays
+(tools/evaluate_monitor.py replay --hold). Each recording is one benchmark-log entry carrying the sha256 of
 its files, the processes and labels files beside it included. Refuses a
 dirty tree, so that each entry names the code that produced it.
 """
@@ -41,6 +44,15 @@ def main(argv: list[str]) -> int:
         print(f"{trace.name}: {len(results['spikes'])} spikes over "
               f"{results['recorded_hours'] * 60:.1f} min recorded ({counts}); attributed "
               f"{results['all']['attributed']}")
+        if results.get("rate") is not None:
+            r = results["rate"]
+            print(f"  per hour: {r['per_hour']['spikes']:.2f} spikes, "
+                  f"{r['per_hour']['recovered']:.2f} recovered, "
+                  f"{r['per_hour']['lasting']:.2f} lasting; the engine's own "
+                  f"{r['engine_spikes']}, cut off {r['censored']}")
+        for k, h in enumerate(results["holds"], 1):
+            end = "never ended" if h["end_s"] is None else f"to {h['end_s']:.0f} s"
+            print(f"  hold {k}: pid {h['pid']}, from {h['start_s']:.0f} s {end}")
     return 0
 
 
