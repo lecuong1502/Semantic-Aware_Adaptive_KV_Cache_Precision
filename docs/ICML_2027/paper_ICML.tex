@@ -621,7 +621,9 @@ waited for its step 29--39\,ms at the median by scenario.
 the survival experiment's one (S5, and S6, its release, which a static engine
 has no upgrade path to exercise), all at one commit (\texttt{survival-summary}
 \texttt{382d3eb2}). llama.cpp, by its cache's type, ran S1 and S5
-only, three runs each. A Wilson 95\% interval at 5/5 is
+only, three runs each, and the restart baselines, a static FP16 engine that
+catches the error and resumes a tier lower, ran them at a later commit
+(\texttt{4b7393d1}). A Wilson 95\% interval at 5/5 is
 [57, 100]\%, at 4/5 [38, 96]\%.}
 \label{tab:matrix}
 \centering
@@ -642,6 +644,9 @@ Adaptive, semantic & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & 1/1 \\
 llama.cpp, f16 & 3/3 & -- & -- & -- & 3/3 & -- \\
 llama.cpp, q8\_0 & 3/3 & -- & -- & -- & 3/3 & -- \\
 llama.cpp, q4\_0 & 3/3 & -- & -- & -- & 3/3 & -- \\
+\midrule
+Restart, prefill again & 5/5 & -- & -- & -- & 1/1 & -- \\
+Restart, spill & 5/5 & -- & -- & -- & 1/1 & -- \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -663,6 +668,23 @@ allocated as it grows. Reserving it averts the failure and moves the shortfall
 to the other process; a narrower cache averts both here and is paid for throughout.
 The adaptive engine holds FP16 until pressure comes and gives the memory up
 then.
+
+\paragraph{Catching the error.} The simplest answer to running out is to catch
+the error and resume. A static FP16 engine so made either keeps the token ids,
+frees its cache and prefills them again a tier lower, or spills the cache to host
+memory, frees it and re-admits it there, INT8 if the whole generation fits, then
+runs the failed step again (Appendix~
+ef{app:survival}). Both completed every
+run of S1 and S5, each with one restart to INT8, at which the cache outlasted
+every later pulse. The user waits: 12.6--13.4\,s in S1 while 27K positions are
+prefilled again, or 2.7--3.2\,s to spill and re-admit, where the semantic
+engine applied a downgrade plan in 7\,ms at the median and 0.36\,s at most,
+and no batch of any adaptive plan, restores included, took over 0.33\,s.
+Here the restart lost less:
+13.0--13.2 effective bits and a session KL of 8--$9 \times 10^{-6}$ in S1, against
+the adaptive engine's 10.7--11.4 bits and 0.053--0.059, since one tier down
+for the whole cache sufficed where the plans reached INT2. Its price is the
+stall, at every failure, and a cache that never returns to FP16.
 
 \subsection{RQ3: Quality at Equal Compression}
 \label{sec:rq3}
@@ -1078,13 +1100,26 @@ each session of the matrix held over time and, by a rule fixed before any
 adaptive figure was computed, its quality: continuation fidelity linear in the
 bits between FP16, the source's 70\% and 80\% plans and static INT2.
 
+The restart baselines (Table~\ref{tab:restart}) run as the static FP16 engine
+until an allocation fails. Prefilling again, the engine keeps the token ids,
+frees the cache, and prefills them into a cache of the lower tier in the failed
+chunk's workspace or, if a decode step failed, in one of a prefill chunk's size.
+Spilling, it copies every page to host memory and quantises its rows into the
+new cache as a page born at that tier is. The tier is INT8 if the whole
+generation's cache fits in what the driver has free once the FP16 cache is
+freed, otherwise INT4; a failure at INT8 goes to INT4, and one at INT4 ends the
+run. The stall is the time from the failure to the next step reported past its
+position; in S5 the failure came during prefill, so that step is a chunk.
+
 \begin{table}[!ht]
 \caption{What a session's cache held in the survival matrix: effective bits
 averaged over time, S1--S4 pooled over five runs a cell, the share of that time
 with no page below FP16, and session quality as continuation KL and top-1
 agreement (\%) (\texttt{survival-summary} \texttt{382d3eb2}, quality from
 \texttt{continuation-summary} \texttt{f833a377}). A static engine holds its
-tier by construction.}
+tier by construction. A restart's quality is linear in the bits between static
+INT4, INT8 and FP16, S1 alone (\texttt{4b7393d1}); the spill's pages were
+computed at FP16 before it, so its KL is likely below this.}
 \label{tab:held}
 \centering
 \small
@@ -1100,6 +1135,9 @@ Static INT2 & 2.63 & 0\% & 0.19 & 80.8 \\
 Adaptive, uniform & 12.55 & 61\% & 0.036 & 96.2 \\
 Adaptive, random & 12.45 & 58\% & 0.036 & 96.1 \\
 Adaptive, semantic & 12.34 & 57\% & 0.036 & 96.2 \\
+\midrule
+Restart, prefill again (S1) & 13.20 & 62\% & $8 \times 10^{-6}$ & 99.9 \\
+Restart, spill (S1) & 12.99 & 59\% & $9 \times 10^{-6}$ & 99.9 \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -1127,6 +1165,31 @@ Returned / seen by the driver (MiB) & -- & 748 / 748 & 890 / 890 \\
 Plans matching the driver to a granule & -- & 33 of 33 & 44 of 44 \\
 Decode at the end (tokens/s) & -- & 21.6 & 6.0 \\
 From the take to the end & 2.6\,s & 14.8\,s & 44.5\,s \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\begin{table}[!ht]
+\caption{The restart baselines: the one restart of each run, all to INT8, the
+position it failed at, and its stall, with the time to spill and to prefill or
+re-admit, median and range over S1's five runs (\texttt{survival-summary}
+\texttt{4b7393d1}). In S1 the semantic engine applied its downgrade plans in
+7\,ms at the median, 108\,ms at the 90th percentile and 0.36\,s at most; a
+plan is applied in batches between steps, and none of the adaptive engines'
+batches, restores included, took over 0.33\,s.}
+\label{tab:restart}
+\centering
+\small
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{llrrrr}
+\toprule
+& & Failed at & Spill & Prefill / re-admit & Stall \\
+\midrule
+S1 & Prefill again & 26.5--27.8K & -- & 12.6--13.3\,s & 13.2\,s (12.6--13.4) \\
+S1 & Spill & 26.8--27.8K & 0.59--0.74\,s & 1.9--2.2\,s & 3.0\,s (2.7--3.2) \\
+S5 & Prefill again & 21.0K & -- & 8.8\,s & 9.2\,s \\
+S5 & Spill & 21.5K & 0.49\,s & 1.7\,s & 2.7\,s \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}

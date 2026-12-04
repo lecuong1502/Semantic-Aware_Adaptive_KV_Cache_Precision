@@ -275,6 +275,14 @@ namespace microinfer
     // offload() would refuse.
     void offload_pages(const std::vector<PageKey> &keys);
 
+    // Copies the keys and values of positions [0, n) of `layer` to host
+    // memory (#218), (n, kv_width) fp16 each, as store() wrote them: R2's
+    // spill, which copies a cache that ran out of memory to the host to
+    // re-admit it at a lower tier. One copy a page, each page's keys then
+    // its values. Needs a cache that does not seal, every page at FP16,
+    // and n no more than the positions its pages hold.
+    void spill(int layer, int n, __half *keys, __half *values) const;
+
     // Whether the page has been evicted, masked, or offloaded.
     bool evicted(PageKey key) const { return evicted_.count(key) != 0; }
     bool masked(PageKey key) const { return masked_.count(key) != 0; }

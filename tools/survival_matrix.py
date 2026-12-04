@@ -22,6 +22,15 @@ the survival experiment's own generation, 32704 prefilled and 64 decoded
 (survival_matrix.generation_of), which S5's cells are summarised from;
 #216 runs all seven conditions there at its code.
 
+The restart baselines R1 and R2 (#218), a static FP16 engine that restarts
+a tier lower when it runs out, are no default condition; they are run
+against S5 and S1 by naming them:
+
+    .venv/bin/python tools/survival_matrix.py --issue 218 --conditions R1 R2 \
+        --scenarios S5 --runs 1 --out-dir data/survival/matrix-218
+    .venv/bin/python tools/survival_matrix.py --issue 218 --conditions R1 R2 \
+        --scenarios S1 --out-dir data/survival/matrix-218
+
 On the RTX 4050, #191's 72 runs of B1 to B6 took about 30 GPU-hours, before
 the engine was made faster (#204, #205, #213). On the faster engine a run
 decodes at about 21 tokens a second near 32K under pressure, as #237's S6
@@ -59,9 +68,11 @@ def out_for(out_dir: Path, run: matrix.MatrixRun) -> Path:
 
 def command(run: matrix.MatrixRun, out: Path, args: argparse.Namespace) -> list[str]:
     """The survival experiment's command for one run of the matrix."""
-    condition = matrix.CONDITIONS[run.condition]
+    condition = matrix.EVERY_CONDITION[run.condition]
     engine = (["adaptive", "--score-source", condition.score_source] if condition.adaptive
               else ["static", "--kv-tier", condition.kv_tier])
+    if condition.on_oom is not None:
+        engine += ["--on-oom", condition.on_oom]
     generation = matrix.generation_of(run.scenario)
     return [sys.executable, str(EXPERIMENT), *engine, "--scenario", run.scenario,
             "--run", str(run.run), "--prompt-positions", str(generation.prompt_positions),
@@ -78,7 +89,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--runs", type=int, default=matrix.RUNS)
     parser.add_argument("--scenarios", nargs="+", choices=matrix.EVERY_SCENARIO,
                         default=list(matrix.SCHEDULED))
-    parser.add_argument("--conditions", nargs="+", choices=list(matrix.CONDITIONS),
+    parser.add_argument("--conditions", nargs="+", choices=list(matrix.EVERY_CONDITION),
                         default=list(matrix.CONDITIONS))
     parser.add_argument("--out-dir", type=Path, default=REPO / "data" / "survival" / "matrix")
     parser.add_argument("--dry-run", action="store_true",

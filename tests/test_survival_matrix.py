@@ -132,6 +132,12 @@ def test_each_condition_is_named_from_its_engine():
     assert matrix.condition_of("FP16", True, "random") == "B5"
     with pytest.raises(ValueError):
         matrix.condition_of("INT4", True, "semantic")
+    # the restart baselines (#218), no default condition of the matrix
+    assert matrix.condition_of("FP16", False, None, "restart") == "R1"
+    assert matrix.condition_of("FP16", False, None, "spill") == "R2"
+    assert not set(matrix.RESTARTS) & set(matrix.CONDITIONS)
+    with pytest.raises(ValueError, match="'spill' on out of memory"):
+        matrix.condition_of("INT4", False, None, "spill")
 
 
 def test_the_matrix_runs_every_cell_s_first_run_before_any_s_second():
@@ -242,3 +248,5 @@ def test_the_matrix_tool_names_each_run_s_engine_and_takes_up_the_logged(tmp_pat
     assert b2[2:7] == ["static", "--kv-tier", "INT4", "--scenario", "S3"]
     s5 = tool.command(matrix.MatrixRun("B8", "S5", 0), out_dir / "y.csv.gz", args)
     assert s5[s5.index("--prompt-positions") + 1] == "32704"
+    r2 = tool.command(matrix.MatrixRun("R2", "S1", 0), out_dir / "z.csv.gz", args)
+    assert r2[2:7] == ["static", "--kv-tier", "FP16", "--on-oom", "spill"]  # #218

@@ -12,6 +12,7 @@ equivalent to it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, fields
 
 import numpy as np
@@ -219,10 +220,42 @@ class PagedCache(_Cache):
                  always_seal=False, scoring=False,
                  alpha=device.ImportanceScores.default_alpha, score_every=1, masses_to=None):
         super().__init__(cfg)
+        self._cfg = cfg
+        page_tokens = device.page_tokens
+        layers = cfg.num_hidden_layers
+        pages_per_layer = -(-cfg.context_window // page_tokens)
+        self._make_pages(_microinfer.Tier.FP16 if tier is None else tier,
+                         device.Halves.Both if halves is None else halves, tier_map or [],
+                         always_seal)
+        #: The positions the cache is made for, its generation's (#218).
+        self.capacity: int | None = None
+        #: The ids of the positions it holds, as each step fed them, if a
+        #: restart is to prefill them again (#218); None if not.
+        self.ids: list[np.ndarray] | None = None
+        #: The importance scores, if the cache keeps them (#99): every decode
+        #: step's per-page attention mass, folded in on the device. None if not.
+        self.scores = None
+        if scoring and masses_to is not None:
+            raise ValueError("a cache's masses go into its scores or to masses_to, not both")
+        self._masses_to = masses_to
+        if score_every < 1:
+            raise ValueError(f"score_every is a count of decode steps, at least 1; "
+                             f"got {score_every}")
+        self.score_every = score_every
+        if scoring:
+            self.scores = device.ImportanceScores(layers, pages_per_layer, alpha)
+        #: A step's masses, as the attention kernel writes them, if taken.
+        self._mass = (device.empty_f32(self.heads * pages_per_layer)
+                      if scoring or masses_to is not None else None)
+        #: Every layer's keys and values as stored, fp16 on the host, if the
+        #: cache keeps them for a snapshot (#172); None if not.
+        self.stored: list[list[np.ndarray]] | None = None
+
+    def _make_pages(self, tier, halves, tier_map, always_seal) -> None:
+        """The allocator and the pages on it, at `tier` (see the class)."""
         Tier = _microinfer.Tier
-        self.tier = Tier.FP16 if tier is None else tier
-        halves = device.Halves.Both if halves is None else halves
-        tier_map = tier_map or []
+        cfg = self._cfg
+        self.tier = tier
         page_tokens = device.page_tokens
         layers = cfg.num_hidden_layers
         pages_per_layer = -(-cfg.context_window // page_tokens)
@@ -245,24 +278,47 @@ class PagedCache(_Cache):
         self.allocator = _microinfer.PagedKVCache(tier_page_bytes(cfg), capacity)
         self.pages = device.KVPages(self.allocator, layers, page_tokens, self.kv_heads,
                                     self.head_dim, self.tier, halves, tier_map, always_seal)
-        #: The importance scores, if the cache keeps them (#99): every decode
-        #: step's per-page attention mass, folded in on the device. None if not.
-        self.scores = None
-        if scoring and masses_to is not None:
-            raise ValueError("a cache's masses go into its scores or to masses_to, not both")
-        self._masses_to = masses_to
-        if score_every < 1:
-            raise ValueError(f"score_every is a count of decode steps, at least 1; "
-                             f"got {score_every}")
-        self.score_every = score_every
-        if scoring:
-            self.scores = device.ImportanceScores(layers, pages_per_layer, alpha)
-        #: A step's masses, as the attention kernel writes them, if taken.
-        self._mass = (device.empty_f32(self.heads * pages_per_layer)
-                      if scoring or masses_to is not None else None)
-        #: Every layer's keys and values as stored, fp16 on the host, if the
-        #: cache keeps them for a snapshot (#172); None if not.
-        self.stored: list[list[np.ndarray]] | None = None
+
+    def free_pages(self) -> None:
+        """Give every page back to the driver, the cache then holding no
+        position (#218): its pages first, then the allocator's address
+        space and the memory mapped into it."""
+        self.pages = None
+        self.allocator = None
+        self.length = 0
+
+    def remake(self, tier) -> None:
+        """Pages again, empty, at the one tier `tier`, after free_pages: a
+        cache that ran out of memory made again lower (#218). Only for a
+        cache of one tier, keeping no scores."""
+        if self.pages is not None:
+            raise RuntimeError("a cache is made again once its pages are freed")
+        if self.scores is not None or self._masses_to is not None:
+            raise ValueError("a cache made again keeps no scores")
+        self._make_pages(tier, device.Halves.Both, [], False)
+
+    def spill(self) -> tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...]]:
+        """Every layer's keys and values over the positions held, fp16 on
+        the host, as stored (#218): those it keeps, if it keeps them, else
+        copied from its pages, which must then be FP16 in a cache that does
+        not seal (KVPages.spill)."""
+        if self.stored is not None:
+            return self.take_stored()
+        rows = [self.pages.spill(layer, self.length) for layer in range(self.pages.layers)]
+        return tuple(k for k, _ in rows), tuple(v for _, v in rows)
+
+    def readmit(self, keys: Sequence[np.ndarray], values: Sequence[np.ndarray]) -> None:
+        """Store every layer's `keys` and `values`, fp16 rows from position
+        0, into the empty cache, in one store a layer, quantised where its
+        tier seals pages; and keep them, and every store after, on the host,
+        for the next spill (#218)."""
+        n = len(keys[0])
+        self.reserve(n)
+        for layer, (k, v) in enumerate(zip(keys, values) if n else ()):
+            self.pages.store(layer, _microinfer.upload_fp16(k.astype(np.float32).ravel()),
+                             _microinfer.upload_fp16(v.astype(np.float32).ravel()), 0, n)
+        self.length = n
+        self.stored = [[np.array(k), np.array(v)] for k, v in zip(keys, values)]
 
     @property
     def nbytes(self) -> int:

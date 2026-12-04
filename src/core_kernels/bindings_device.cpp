@@ -849,6 +849,27 @@ void bind_device(py::module_ &parent)
           "evicted page's is left unread, and it holds none (#160), as is an "
           "offloaded one's (#217).")
       .def(
+          "spill",
+          [](const KVPages &c, int layer, int n)
+          {
+            non_negative(n, "n");
+            const std::vector<py::ssize_t> shape{
+                n, static_cast<py::ssize_t>(c.kv_width())};
+            py::array keys(py::dtype("float16"), shape);
+            py::array values(py::dtype("float16"), shape);
+            auto *k = static_cast<__half *>(keys.mutable_data());
+            auto *v = static_cast<__half *>(values.mutable_data());
+            {
+              py::gil_scoped_release release;
+              c.spill(layer, n, k, v);
+            }
+            return py::make_tuple(keys, values);
+          },
+          py::arg("layer"), py::arg("n"),
+          "Positions [0, n) of the layer's keys and values, (n, kv_width) "
+          "float16 each, copied to the host as stored: R2's spill (#218). A "
+          "cache that does not seal, every page at FP16.")
+      .def(
           "evicted",
           [](const KVPages &c)
           {

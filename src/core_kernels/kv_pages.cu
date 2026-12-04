@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -662,6 +663,38 @@ namespace microinfer
       // next launch resolves the tables anew, this page at its shadow.
       allocator_.free(key);
       offloaded_.insert(key);
+    }
+  }
+
+  void KVPages::spill(int layer, int n, __half *keys, __half *values) const
+  {
+    require_layer(layer);
+    if (seals_ || storage_tier_ != Tier::FP16)
+    {
+      throw std::logic_error(
+          "a spill copies the FP16 pages of a cache that does not seal (#218)");
+    }
+    if (n < 0 || n > pages_ * page_tokens_)
+    {
+      throw std::out_of_range("spill " + std::to_string(n) + " positions of " +
+                              std::to_string(pages_ * page_tokens_) + " held");
+    }
+    const std::size_t row_bytes = kv_width_ * sizeof(__half);
+    const std::size_t half_bytes =
+        static_cast<std::size_t>(page_tokens_) * row_bytes;
+    std::vector<std::uint8_t> page(2 * half_bytes);
+    for (int i = 0; i * page_tokens_ < n; ++i)
+    {
+      const ResolvedPage resolved = resolve_page({layer, i});
+      cuda_check(cudaMemcpy(page.data(),
+                            reinterpret_cast<const void *>(resolved.address),
+                            page.size(), cudaMemcpyDeviceToHost),
+                 "cudaMemcpy a page spilled device-to-host");
+      const int rows = std::min(page_tokens_, n - i * page_tokens_);
+      const std::size_t at =
+          static_cast<std::size_t>(i) * page_tokens_ * kv_width_;
+      std::memcpy(keys + at, page.data(), rows * row_bytes);
+      std::memcpy(values + at, page.data() + half_bytes, rows * row_bytes);
     }
   }
 

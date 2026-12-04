@@ -18,7 +18,7 @@ import pytest
 from conftest import require_model
 from microinfer import Engine, ModelConfig, controller, monitor, replay, survival
 from microinfer.engine import (COMPLETE, DECODING, EXHAUSTED, PREFILLING, AppliedBatch, Ending,
-                               PlanRecord, PressureRecord)
+                               PlanRecord, PressureRecord, RestartRecord)
 from microinfer.footprint import MIB
 from microinfer.model import tier_page_bytes
 
@@ -336,6 +336,39 @@ def test_the_tool_releases_a_pulse_for_an_adaptive_engine_only(tmp_path):
     with pytest.raises(SystemExit):
         tool.main(["static", "--out", str(tmp_path / "s.csv.gz"), "--issue", "155",
                    "--pulse", "30"])
+
+
+# -- a restart's stall (#218) -------------------------------------------------------------
+
+
+def restart(failed_at, positions, to_tier="INT4"):
+    return RestartRecord("restart", "simulated", positions, "FP16", to_tier, failed_at,
+                         600 * MIB, 610 * MIB, 0.0, 7.5, 7.6)
+
+
+def test_a_restart_s_stall_runs_from_the_failure_to_the_next_step_beyond_it():
+    """Failed at 21504 positions while prefilling: the next step reported
+    beyond it, the chunk run again, came 8 s later. A step reported before
+    the failure, or at a position not beyond it, is not that step."""
+    timeline = [survival.Step(10.0, PREFILLING, 21504, 16.0, 0),
+                survival.Step(18.0, PREFILLING, 22016, 4.625, 0),
+                survival.Step(18.3, PREFILLING, 22528, 4.625, 0)]
+    (row,) = survival.restarts([restart(10.0, 21504)], timeline)
+    assert row["stall_s"] == pytest.approx(8.0) and row["state"] == PREFILLING
+    assert (row["from_tier"], row["to_tier"], row["positions"]) == ("FP16", "INT4", 21504)
+    assert row["freed_mib"] == 600 and row["free_mib"] == 610
+    assert row["readmit_s"] == 7.5 and row["seconds"] == 7.6
+    (never,) = survival.restarts([restart(20.0, 22528)], timeline)
+    assert never["stall_s"] is None and never["state"] is None
+
+
+def test_the_longest_step_after_the_take_is_whatever_made_it():
+    timeline = [survival.Step(t, DECODING, p, 16.0, 0)
+                for t, p in ((1.0, 10), (2.0, 11), (2.04, 12), (9.0, 13), (9.04, 14))]
+    assert survival.longest_step(timeline, since=2.0) == pytest.approx(6.96)
+    assert survival.longest_step(timeline, since=1.5) == pytest.approx(6.96)
+    assert survival.longest_step(timeline, since=8.95) == pytest.approx(0.05)
+    assert survival.longest_step(timeline, since=10.0) is None
 
 
 # -- the run, small -----------------------------------------------------------------------

@@ -275,3 +275,84 @@ def test_the_tool_refuses_a_dirty_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(tool.benchlog, "environment", lambda log: {"git_dirty": True})
     with pytest.raises(SystemExit):
         tool.main(["--issue", "191", "--log", str(tmp_path / "b.jsonl")])
+
+
+# -- the restart baselines (#218) ----------------------------------------------------------
+
+
+def restart_run(condition, scenario, run, restarts, *, survived=True, longest=None, steps=None):
+    """A run of R1 or R2 with its restarts, each (to_tier, stall_s)."""
+    entry = (held_run(condition, scenario, run, steps) if steps
+             else matrix_run(condition, scenario, run, survived=survived))
+    entry["results"]["survived"] = survived
+    entry["results"]["restarts"] = [{"to_tier": t, "stall_s": s} for t, s in restarts]
+    entry["results"]["longest_step_s"] = longest
+    return entry
+
+
+def test_a_restart_cell_is_pooled_as_any_other():
+    entries = [restart_run("R1", "S1", r, [("INT4", 9.0)]) for r in range(2)] + [
+        restart_run("R2", "S5", 0, [("INT8", 0.3)])]
+    cells = summary.pool(entries, MODEL)
+    assert sorted(cells) == [("R1", "S1"), ("R2", "S5")]
+    rates = summary.survival(cells)
+    assert rates["S1"]["R1"]["survived"] == 2 and rates["S5"]["R2"]["runs"] == 1
+
+
+def test_a_restart_s_curve_runs_from_int4_through_int8_to_fp16():
+    curves = summary.quality_curves(CONTINUATION, TIER_BITS)
+    assert curves["R1"] == curves["R2"] == [(4.625, 0.0055, 0.966), (8.625, 2e-5, 0.997),
+                                             (16.0, 0.0, 1.0)]
+
+
+def test_a_restart_run_s_quality_is_read_from_what_it_held_over_time():
+    """At FP16 for 30 s, then at INT4 for 10 s after its restart."""
+    cells = {("R1", "S5"): [restart_run("R1", "S5", 0, [("INT4", 9.0)],
+                                        steps=[[30.0, 16.0], [10.0, 4.625]])]}
+    cell = summary.held_table(cells, TIER_BITS,
+                              summary.quality_curves(CONTINUATION, TIER_BITS))["S5"]["R1"]
+    assert cell["measured"] == 1 and cell["by_construction"] is False
+    assert cell["effective_bits"] == pytest.approx((30 * 16 + 10 * 4.625) / 40)
+    assert cell["kl"] == pytest.approx(0.0055 / 4)
+
+
+def test_the_stalls_are_each_cell_s_restarts_and_longest_steps():
+    cells = {("R1", "S1"): [restart_run("R1", "S1", 0, [("INT8", 8.0), ("INT4", 4.0)],
+                                        longest=8.0),
+                            restart_run("R1", "S1", 1, [], longest=0.1)],
+             ("B6", "S1"): [restart_run("B6", "S1", 0, [], longest=0.2)],
+             ("B1", "S1"): [matrix_run("B1", "S1", 0, survived=False)]}   # logged before
+    stalls = summary.stalls(cells)
+    r1 = stalls["S1"]["R1"]
+    assert r1["restarts"] == 2 and r1["runs_restarted"] == 1
+    assert r1["to_tiers"] == {"INT8": 1, "INT4": 1}
+    assert r1["stall_s"]["median"] == pytest.approx(6.0) and r1["stall_s"]["max"] == 8.0
+    assert r1["longest_step_s"]["max"] == 8.0
+    assert stalls["S1"]["B6"]["restarts"] == 0 and stalls["S1"]["B6"]["stall_s"] is None
+    assert "B1" not in stalls["S1"]
+
+
+def test_an_offloading_run_has_no_quality_figure():
+    """B10's bits are of the device, its quality FP16's (#217): not read
+    from a curve."""
+    cells = {("B10", "S5"): [held_run("B10", "S5", 0, [[30.0, 16.0], [10.0, 0.06]])]}
+    cell = summary.held_table(cells, TIER_BITS,
+                              summary.quality_curves(CONTINUATION, TIER_BITS))["S5"]["B10"]
+    assert (cell["runs"], cell["measured"]) == (1, 0)
+
+
+def test_the_tool_prints_the_restart_rows_and_their_stalls(tmp_path, monkeypatch, capsys):
+    log = tmp_path / "benchmark.jsonl"
+    for e in [experiment_run("static", False, "s"),
+              restart_run("R1", "S5", 0, [("INT8", 7.5)], longest=7.5)]:
+        benchlog.append(e["kind"], model=MODEL, context_length=None, precision_tiers=None,
+                        config=e["config"], results=e["results"], log=log)
+    tool = load_tool("summarise_survival")
+    monkeypatch.setattr(tool.benchlog, "environment",
+                        lambda log: {"git_dirty": False, "git_commit": "0" * 40})
+    assert tool.main(["--issue", "218", "--log", str(log)]) == 0
+    printed = capsys.readouterr().out
+    assert "| R1 | - | - | - | - | 100 (1/1)" in printed and "| R2 |" not in printed
+    assert "| S5 | R1 | 1 (1/1) | INT8 1 | 7.50 / 7.50 (n=1) | 7.50 / 7.50 (n=1) |" in printed
+    entry = benchlog.read(log)[-1]
+    assert entry["results"]["stalls"]["S5"]["R1"]["restarts"] == 1

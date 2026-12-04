@@ -1,6 +1,7 @@
 """The survival matrix's summary: its logged runs pooled into one entry (#191).
 
-A run's cell is its condition, B1 to B6 or B8, and its scenario, S1 to S6:
+A run's cell is its condition, B1 to B6, B8, B10, R1 or R2, and its
+scenario, S1 to S6:
 
 - S1 to S4 are the survival matrix's (#190), three runs a cell in #191 and
   five in #216, each entry naming its condition, scenario and run. A cell
@@ -31,7 +32,16 @@ and the session-level quality, continuation fidelity's KL and top-1 at
 each step's bits, by the rule the amendment fixed (`session_quality`). A
 static engine holds its tier for the whole session, so its runs logged
 before their timeline are given their tier's by construction. An adaptive
-run with no timeline has no figure.
+run with no timeline has no figure, nor has B10, whose bits are of the
+device and its quality FP16's (#217).
+
+The restart baselines (#218), R1 and R2, are static FP16 engines that run
+again a tier lower when they run out: their quality is read from what they
+held over time, as an adaptive engine's is, on a curve from static INT4
+through static INT8 to FP16; the stall table (`stalls`) gives each cell's
+restarts, the tiers they went to and their stalls, from the failure to the
+next step, and the longest time between two steps after the take, which an
+adaptive engine's plans make.
 """
 
 from __future__ import annotations
@@ -164,8 +174,9 @@ def quality_curves(by_condition: Mapping[str, dict],
     `by_condition` (ADR-0014, #207), its points by bits, lowest first: a
     static engine's its tier's alone, B1 FP16's; an adaptive engine's FP16's,
     its source's plans at 70% and 80% at the bits they held, and static
-    INT2's at INT2's bits, every page at INT2, once it has a run. None for
-    a static tier with no continuation run."""
+    INT2's at INT2's bits, every page at INT2, once it has a run; a restart
+    baseline's static INT4's, INT8's and FP16's (#218). None for a static
+    tier with no continuation run."""
     def point(name: str, bits: float | None = None) -> Point | None:
         c = by_condition.get(name)
         return None if c is None else Point(
@@ -173,7 +184,12 @@ def quality_curves(by_condition: Mapping[str, dict],
 
     int2_point = point("static-int2", tier_bits["INT2"])
     curves: dict[str, list[Point] | None] = {}
-    for name, condition in matrix.CONDITIONS.items():
+    for name, condition in matrix.EVERY_CONDITION.items():
+        if condition.on_oom is not None:
+            # FP16 until it runs out, then INT8 or INT4 (#218).
+            curves[name] = sorted(p for p in [point("static-int4"), point("static-int8"),
+                                              FP16_POINT] if p is not None)
+            continue
         if not condition.adaptive:
             tier = FP16_POINT if condition.kv_tier == "FP16" else point(
                 f"static-{condition.kv_tier.lower()}")
@@ -236,9 +252,11 @@ def held_table(cells: dict[Cell, list[dict]], tier_bits: Mapping[str, float],
 def _held_figures(entry: dict, condition: str, tier_bits: Mapping[str, float],
                   curve: list[Point] | None) -> dict | None:
     """One run's effective bits, FP16 fraction and quality, or None."""
-    spec = matrix.CONDITIONS[condition]
+    spec = matrix.EVERY_CONDITION.get(condition)
+    if spec is None:  # B10's bits are the device's, its quality FP16's (#217)
+        return None
     held = entry["results"].get("held")
-    if not spec.adaptive:
+    if not spec.adaptive and spec.on_oom is None:
         bits = tier_bits[spec.kv_tier] if held is None else held["effective_bits"]
         fp16 = float(spec.kv_tier == "FP16") if held is None else held["fp16_fraction"]
         quality = NO_QUALITY if curve is None else {
@@ -274,6 +292,34 @@ def _pooled(pairs: list[tuple[dict | None, dict]]) -> dict:
             "entries": [e["sha256"] for _, e in pairs]}
 
 
+def stalls(cells: dict[Cell, list[dict]]) -> dict[str, dict[str, dict]]:
+    """Each cell's stalls (#218), by scenario and condition, over its runs
+    that logged them: its restarts, the runs that restarted, the tiers they
+    went to, and the median, P90 and max of their stalls, from the failure
+    to the next step; and of each run's longest time between two steps
+    after the take."""
+    out: dict[str, dict[str, dict]] = {}
+    for (condition, scenario), runs in sorted(cells.items(), key=_order):
+        logged = [e for e in runs if "longest_step_s" in e["results"]]
+        if not logged:
+            continue
+        restarts = [r for e in logged for r in e["results"]["restarts"]]
+        tiers: dict[str, int] = {}
+        for r in restarts:
+            tiers[r["to_tier"]] = tiers.get(r["to_tier"], 0) + 1
+        out.setdefault(scenario, {})[condition] = {
+            "runs": len(logged), "restarts": len(restarts),
+            "runs_restarted": sum(bool(e["results"]["restarts"]) for e in logged),
+            "to_tiers": tiers,
+            "stall_s": contention.percentiles([r["stall_s"] for r in restarts
+                                               if r["stall_s"] is not None]),
+            "longest_step_s": contention.percentiles(
+                [e["results"]["longest_step_s"] for e in logged
+                 if e["results"]["longest_step_s"] is not None]),
+            "entries": [e["sha256"] for e in logged]}
+    return out
+
+
 def static_perplexity(entries: Sequence[dict], model: str = MODEL) -> dict[str, float]:
     """Each static condition's WikiText-2 perplexity, its tier's latest
     entry of both halves at it in #18's windows of 2048: beside the
@@ -295,7 +341,7 @@ def summarise(entries: Sequence[dict], model: str = MODEL, *,
     pooled; given the model's `tier_bits`, the held table too, its quality
     from the latest continuation summary of the model (ADR-0014, #207)."""
     cells = pool(entries, model)
-    out = {"survival": survival(cells), "reaction": reaction(cells)}
+    out = {"survival": survival(cells), "reaction": reaction(cells), "stalls": stalls(cells)}
     if tier_bits is not None:
         source = next((e for e in reversed(entries)
                        if e["kind"] == "continuation-summary" and e["model"] == model), None)

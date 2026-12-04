@@ -8,7 +8,7 @@
         [--model qwen2.5-1.5b-instruct] [--prompt-positions 32704] [--new-tokens 64]
         [--contention-at 16384] [--shortfall 256] [--score-source semantic]
         [--pulse SECONDS] [--kv-tier FP16|INT8|INT4|INT2] [--scenario S1|S2|S3|S4|S5] [--run N]
-        [--pressure-chunk-seconds SECONDS]
+        [--pressure-chunk-seconds SECONDS] [--on-oom restart|spill]
 
 Qwen2.5-1.5B prefills a prompt and decodes to 32K positions, its cache at
 FP16, with its pressure monitor on (microinfer.survival.run). When the cache
@@ -75,6 +75,20 @@ so it takes no --pulse:
     .venv/bin/python tools/survival_experiment.py adaptive --response offload \
         --out data/survival/offload-s5.csv.gz --issue 217
 
+With `--on-oom` (#218), a static FP16 engine answers an allocation that
+fails without adapting, and goes on: `restart` keeps its token ids, frees
+the cache and prefills them again a tier lower, R1; `spill` copies the cache
+to host memory, frees it and re-admits it a tier lower, R2. The tier is
+INT8 if the whole generation fits there in what the driver has free once
+the cache is freed, else INT4, and a failure after it goes lower again, to
+INT4 and no further (Engine.kv_on_oom). Each restart is logged with its
+stall, the time from the failure to the next step, which the adaptive
+engine's plan application is set against (survival.restarts); every run
+logs the longest time between two steps after the take:
+
+    .venv/bin/python tools/survival_experiment.py static --on-oom restart \
+        --out data/survival/restart-s5.csv.gz --issue 218
+
 Close every application first: what the desktop takes or gives back during
 a run moves the shortfall. A 32K run takes tens of minutes. Refuses a dirty
 tree, and an --out that exists.
@@ -123,6 +137,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--response", choices=Engine.KV_RESPONSES, default="downgrade",
                         help="what an adaptive engine does with a plan's pages: downgrade "
                              "them, or offload them to host memory (#217), B10")
+    parser.add_argument("--on-oom", choices=[r for r in Engine.KV_ON_OOM if r], default=None,
+                        help="what a static FP16 engine does when an allocation fails: "
+                             "restart a tier lower, R1, or spill and re-admit there, R2 "
+                             "(#218); by default it runs out, B1")
     parser.add_argument("--kv-tier", choices=("FP16", "INT8", "INT4", "INT2"), default="FP16",
                         help="a static engine's cache tier: B1, B8, B2 or B3 (#190, #206)")
     parser.add_argument("--scenario", choices=matrix.EVERY_SCENARIO, default="S5",
@@ -143,6 +161,8 @@ def main(argv: list[str]) -> int:
         parser.error("a pulse is released for the upgrades of an adaptive engine")
     if adaptive and args.kv_tier != "FP16":
         parser.error("an adaptive engine's cache starts at FP16")
+    if args.on_oom is not None and (adaptive or args.kv_tier != "FP16"):
+        parser.error("R1 and R2 are a static FP16 engine that restarts when it runs out")
     offloads = args.response == "offload"
     if offloads and (not adaptive or args.pulse is not None or args.scenario != "S5"
                      or args.score_source != "semantic"):
@@ -153,7 +173,8 @@ def main(argv: list[str]) -> int:
         parser.error(f"{args.scenario} plays its own schedule: --shortfall and --pulse are S5's")
     shortfall = None if scheduled else 256.0 if args.shortfall is None else args.shortfall
     condition = (matrix.OFFLOADING if offloads
-                 else matrix.condition_of(args.kv_tier, adaptive, args.score_source))
+                 else matrix.condition_of(args.kv_tier, adaptive, args.score_source,
+                                          args.on_oom))
     if benchlog.environment(args.log)["git_dirty"]:
         parser.error("tracked files have uncommitted changes; commit first, so that the "
                      "entry names the code that produced it")
@@ -180,7 +201,7 @@ def main(argv: list[str]) -> int:
                      else {"pressure_chunk_seconds": args.pressure_chunk_seconds})
     engine = Engine(REPO / "models" / args.model, kv_tier=args.kv_tier, kv_adaptive=adaptive,
                     kv_score_source=args.score_source, kv_response=args.response,
-                    **chunk_seconds)
+                    kv_on_oom=args.on_oom, **chunk_seconds)
     engine.load_weights()
     prompt = np.random.default_rng(SEED).integers(
         1000, engine.config.vocab_size - 1000, args.prompt_positions).astype(np.int32)
@@ -200,6 +221,7 @@ def main(argv: list[str]) -> int:
               "kv_tier": args.kv_tier, "scenario": args.scenario, "run": args.run,
               "score_source": args.score_source if adaptive else None,
               "response": args.response if adaptive else None,
+              "on_oom": args.on_oom,
               "prompt_positions": args.prompt_positions, "new_tokens": args.new_tokens,
               "prompt_seed": SEED, "prefill_chunk": engine.prefill_chunk,
               "contention_at": args.contention_at, "shortfall_mib": shortfall,
@@ -225,6 +247,9 @@ def main(argv: list[str]) -> int:
                "headroom_at_contention_mib": result.headroom_bytes / MIB,
                "taken_mib": result.taken_bytes / MIB,
                "held": survival.held(result.timeline),
+               "restarts": survival.restarts(engine.restarts, result.timeline),
+               "longest_step_s": survival.longest_step(result.timeline,
+                                                       result.took_at_seconds),
                "pressure_events": len(result.pressure_events),
                "pressure_levels": [r.event.level.value for r in result.pressure_events],
                "pressure": survival.waits(result.pressure_events, engine.plans),
@@ -256,6 +281,8 @@ def main(argv: list[str]) -> int:
     print(json.dumps({"condition": condition, "scenario": args.scenario, "run": args.run,
                       "survived": result.summary["survived"],
                       "ending": result.summary["ending"], "taken_mib": result.taken_bytes / MIB,
+                      "restarts": [(r["to_tier"], r["stall_s"]) for r in results["restarts"]],
+                      "longest_step_s": results["longest_step_s"],
                       **result.summary["totals"], **({} if args.pulse is None else {
                           "recovery": results["recovery"]})}))
     return 0
