@@ -813,7 +813,20 @@ out of memory records it, with the allocation that failed and the headroom
 then, and ends: running out is the outcome RQ1's with-engine runs observe. It
 can only happen while the cache still grows: once the first pass is done a
 hold allocates next to nothing, and contention meets the other processes.
+In a day of natural use a hold may label its **held span** on the recorder,
+from its cache's being full to its end, with an action naming its pid
+(#219): not an action of the desktop's, but the window its replay takes.
 _Avoid_: session (a passive session is a recording), loop
+
+**Natural use**:
+A passive session as long as one or more working days, with no script, in
+which the owner holds the engine at 32K positions for part of the time
+(#219). Its rate is its contention per hour of recorded time: spikes that
+were not cut off, recovered and lasting apart, the engine's own set aside
+by its pid. Its held spans are the monitor's **held-out** recordings,
+replayed a held span at a time: ADR-0013's thresholds were derived from RQ1's
+recordings alone, and these never enter the rule.
+_Avoid_: day trace, field data
 
 **Scenario**:
 A scripted run of desktop actions, repeated, during which a contention trace is

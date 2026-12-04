@@ -790,3 +790,71 @@ each at `059f83a`, which changed only the log. The summary is
   - The adaptive engine's longest step: it is logged from this code on.
     #216's runs predate it, so the comparison is with their plans'
     application times.
+
+---
+
+## Amendment (#219): the monitor on a day of natural use, held out
+
+Two objections to RQ2 remain. First, the thresholds were tuned on the data
+they were tested on: Table 2's replays are RQ1's own recordings. Second,
+how often contention comes is unknown, which is the paper's "Rate"
+limitation. #219 answers both with recordings of the owner's ordinary use,
+made after the thresholds were fixed. The rules below are fixed before any
+of those recordings is made.
+
+- **The recording.** The recorder runs unattended in the background
+  through one or more working days, as it ran for RQ1. It samples at
+  50 Hz, the processes stream at 5 Hz, and listens for labels on a FIFO.
+  There is no script. For part of the time the owner holds the engine,
+  Qwen2.5-1.5B at 32K positions and FP16, with `tools/hold_engine.py
+  --labels` on the recorder's FIFO.
+  - A hold labels its **held span**, from its cache's being full to its
+    end, with an action naming its pid (`contention.hold_action`). The
+    end is labelled whether the hold was stopped, ran out of memory or
+    failed, before anything is released.
+  - On recording days no other GPU work of the project's runs: whatever
+    it took would count as contention.
+  - The laptop is kept from sleeping while the recorder runs.
+- **Spikes.** The definition is unchanged (Appendix A, `spikes.py`'s
+  defaults): 64 MiB below a rolling 5 s median for at least 100 ms.
+- **The rate.** It is counted per hour of recorded time, gaps over 0.1 s
+  left out, over #219's recordings pooled (`contention.pooled_rate`,
+  `tools/summarise_contention.py --natural`).
+  - **Spikes per hour** count the recovered spikes and the lasting drops,
+    and give each kind's rate apart. A spike cut off by a gap or by the
+    recording's end is counted, but not rated, as RQ1's pooled statistics
+    left it out.
+  - The engine's own spikes are counted apart: those whose attribution
+    names a hold's pid, such as loading its weights and its prefill. They
+    are not contention.
+  - The amplitudes of all spikes, of the recovered and of the lasting
+    drops are given at P10, the median, P90 and the max.
+  - Each recording is a `contention-trace` entry of its own. The pool is a
+    `contention-rate-summary` entry.
+- **The held-out evaluation.** Every held span is replayed whole: `tools/
+  evaluate_monitor.py replay --hold K`, from its start to its end. The
+  original engine is taken off by the pid its labels name, on a base that
+  leaves the original's headroom, as #65's replays did.
+  - The monitor runs at ADR-0013's thresholds and K = 3, which #219's
+    recordings never set (ADR-0013, amendment #219).
+  - It is scored as Table 2 scores, by `tools/summarise_monitor.py`. Its
+    row is the workload `replayed natural use, held out`. No held span is
+    left out after it has been looked at.
+  - A hold never ended, its recorder stopped first, runs to the last
+    process sample that lists its pid.
+  - Outside a held span, the headroom is set by what the engine did not
+    hold, not by contention, and nothing is replayed there.
+- **If no true RED episode is met.** Ordinary use may never bring a held
+  engine within 512 MiB of the end. The row then has no episode to detect.
+  It tests false positives only, and the paper says so, rather than claim
+  that the detection was held out.
+- **What it costs.** A replay takes as long as its held span, plus about
+  a minute to load the model. The held time chosen is the GPU time.
+  - The recorder writes about 3.3 MB an hour: 2.55 MB of device trace,
+    0.75 of processes stream and next to nothing of labels, as measured
+    over RQ1's 2.2 hours of recordings. A ten-hour day is about 33 MB.
+  - It keeps its device samples in host memory at 40 bytes each, about
+    7 MiB an hour (`recorder._Samples`). Before #219 it kept them as
+    Python tuples, about 240 bytes each.
+  - Analysing a ten-hour recording takes about 20 s and 1.5 GB of host
+    memory, measured on a synthetic trace of that length.
