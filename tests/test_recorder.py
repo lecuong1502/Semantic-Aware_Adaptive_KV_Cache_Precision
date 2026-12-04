@@ -363,6 +363,13 @@ def test_a_killed_recorder_leaves_a_readable_file(tmp_path):
     meta, samples = recorder.read(path)
     assert not meta["complete"]
     assert len(samples) >= 60 and np.all(samples["free_bytes"] > 0)
+    # Started again with the same --out, as after a crash in a day of
+    # natural use (#219), it refuses rather than overwrite what was kept.
+    kept = path.read_bytes()
+    again = subprocess.run([sys.executable, str(TOOL), "--out", str(path)],
+                           capture_output=True, text=True, timeout=60)
+    assert again.returncode == 2 and "exists" in again.stderr
+    assert path.read_bytes() == kept
 
 
 def test_labels_from_another_process_survive_a_killed_recorder(tmp_path):

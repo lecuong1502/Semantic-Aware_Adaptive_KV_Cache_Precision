@@ -169,11 +169,13 @@ Start the recorder in the morning, in a terminal of its own, a file a day:
 mkdir -p data/natural
 systemd-inhibit --what=sleep:idle --why="recording contention (#219)" \
     .venv/bin/python tools/record_contention.py \
-    --out data/natural/day-$(date +%F).csv.gz --labels data/natural/labels.fifo
+    --out data/natural/day-$(date +%F-%H%M).csv.gz --labels data/natural/labels.fifo
 ```
 
 It writes about 3.3 MB an hour and keeps about 7 MiB an hour in host memory.
 Stop it with Ctrl+C at the end of the day. It closes its files as complete.
+If it stops on its own, start it again: the time in the name makes a new
+file, and it refuses one that exists.
 
 To hold the engine, in another terminal, while the recorder runs:
 
@@ -182,14 +184,15 @@ To hold the engine, in another terminal, while the recorder runs:
     --labels data/natural/labels.fifo
 ```
 
-The hold labels its span on the recorder once its cache holds the full 32K
-positions, about a minute after it starts. It ends the span when you stop it
+The hold labels its whole run on the recorder, so that its own spikes are
+not counted as contention, and its held span once its cache holds the full
+32K positions, about a minute after it starts. It ends the span when you stop it
 with Ctrl+C, or when it runs out of memory (exit code 3; start another if you
 like). Hold it two to four times a day, 20 to 40 minutes each, while you
 work as usual. Each held minute costs a minute of replay on the GPU.
 
-Afterwards, on a committed tree, analyse each day. This prints its holds,
-numbered from 1. Then commit the log and pool the rate:
+Afterwards, on a committed tree, analyse each day once. This prints its held
+spans, numbered from 1. Then commit the log and pool the rate:
 
 ```
 .venv/bin/python tools/analyse_contention.py --issue 219 data/natural/day-*.csv.gz
@@ -202,8 +205,8 @@ summarise the monitor's evaluations, which adds natural use's row to RQ2's
 table:
 
 ```
-.venv/bin/python tools/evaluate_monitor.py replay --recording data/natural/day-<date>.csv.gz \
-    --hold <k> --out data/monitor/natural-<date>-hold<k>.csv.gz --issue 219
+.venv/bin/python tools/evaluate_monitor.py replay --recording data/natural/day-<name>.csv.gz \
+    --hold <k> --out data/monitor/natural-<name>-hold<k>.csv.gz --issue 219
 .venv/bin/python tools/summarise_monitor.py --issue 219
 ```
 

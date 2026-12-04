@@ -107,6 +107,8 @@ def natural(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if not entries:
         parser.error("no recording of natural use in the log")
     rates = contention.pooled_rate(entries)
+    if rates["per_hour"] is None:
+        parser.error("the recordings of natural use hold no recorded time to rate")
     benchlog.append("contention-rate-summary", model=None, context_length=None,
                     precision_tiers=None,
                     config={"issue": args.issue, "issues": list(contention.NATURAL_ISSUES),
@@ -117,7 +119,8 @@ def natural(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     print(f"{len(entries)} recordings, {rates['recorded_hours']:.2f} h recorded, "
           f"{sum(r['holds'] for r in rates['recordings'])} holds; the engine's own spikes "
           f"{rates['engine_spikes']}, cut off {rates['censored']}\n")
-    print("| Spikes | Per hour | n | P10 | Median | P90 | Max (MiB) |\n|---|---|---|---|---|---|---|")
+    print("| Spikes | Per hour | n | P10 | Median | P90 | Max (MiB) |\n"
+          "|---|---|---|---|---|---|---|")
     for name, key in (("All", "spikes"), ("Recovered", "recovered"),
                       ("Lasting drops", "lasting")):
         p = rates["amplitude_mib"][key]

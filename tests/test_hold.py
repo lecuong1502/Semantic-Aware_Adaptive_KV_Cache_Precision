@@ -162,9 +162,10 @@ def test_the_tool_reports_its_state_every_second_and_gives_everything_back(tmp_p
 
 
 def test_a_hold_labels_its_span_on_a_listening_recorder(tmp_path):
-    """In a day of natural use (#219), the hold tells the recorder when its
-    cache is full and when it ends, naming its pid, so that the span can be
-    replayed with the engine taken off. A --labels that is not a FIFO is
+    """In a day of natural use (#219), the hold tells the recorder when it
+    runs, and when its cache is full and when it ends, naming its pid, so
+    that its spikes are set apart and the held span can be replayed with
+    the engine taken off. A --labels that is not a FIFO is
     refused before anything loads."""
     trace, fifo = tmp_path / "day.csv.gz", tmp_path / "labels.fifo"
     refused = subprocess.run([sys.executable, str(TOOL), "--status", str(tmp_path / "h.json"),
@@ -206,6 +207,10 @@ def test_a_hold_labels_its_span_on_a_listening_recorder(tmp_path):
     (hold,) = contention.holds(labels)
     assert hold.pid == proc.pid
     assert hold.start_ns < full_ns < hold.end_ns < stopped_ns
+    # Its run spans the held span, from before the load to the exit.
+    assert list(zip(labels["event"], labels["action"])) == [
+        ("start", contention.run_action(proc.pid)), ("start", contention.hold_action(proc.pid)),
+        ("end", contention.hold_action(proc.pid)), ("end", contention.run_action(proc.pid))]
 
 
 #: Another process that takes every granule the device has, and goes on

@@ -48,7 +48,7 @@ held, and states whether it is within these bounds:
 
 **A day of natural use is replayed a hold at a time** (#219). There the
 engine was held for part of the day, its spans labelled with its pid
-(contention.holds), and hold_window gives the k-th as a window: from its
+(contention.holds), and held_span gives the k-th to replay: from its
 cache's being full to its end, its engine taken off. Outside a hold the
 headroom is the engine's own, not contention's, and nothing is replayed.
 
@@ -215,9 +215,9 @@ def scenario_start_s(path: str | Path) -> float:
     return (int(starts.min() if len(starts) else after) - int(samples["t_mono_ns"][0])) / 1e9
 
 
-class HoldWindow(NamedTuple):
-    """A hold of the engine in a recording of natural use, as a window to
-    replay (#219): its pid, and its start and end in seconds from the
+class HeldSpan(NamedTuple):
+    """A held span of the engine in a recording of natural use, as a replay
+    takes it (#219): its pid, and its start and end in seconds from the
     recording's first sample."""
 
     engine_pid: int
@@ -225,9 +225,9 @@ class HoldWindow(NamedTuple):
     end_s: float
 
 
-def hold_window(path: str | Path, k: int) -> HoldWindow:
-    """The `k`-th hold, from 1, of the recording at `path` (#219), as its
-    labels mark it (contention.holds): from its cache's being full to its
+def held_span(path: str | Path, k: int) -> HeldSpan:
+    """The `k`-th held span, from 1, of the recording at `path` (#219), as
+    its labels mark it (contention.holds): from its cache's being full to its
     end, or, a hold never ended, to the last process sample that lists its
     pid. Raises ValueError for a hold the recording does not have."""
     path = Path(path)
@@ -247,7 +247,7 @@ def hold_window(path: str | Path, k: int) -> HoldWindow:
             raise ValueError(f"hold {k} of {path.name} was never ended, and no process "
                              f"sample lists its pid, {hold.pid}")
         end_ns = int(listed.max())
-    return HoldWindow(hold.pid, (hold.start_ns - t0) / 1e9, (end_ns - t0) / 1e9)
+    return HeldSpan(hold.pid, (hold.start_ns - t0) / 1e9, (end_ns - t0) / 1e9)
 
 
 def engine_residual(path: str | Path, *, start_s: float = 0.0, end_s: float | None = None,

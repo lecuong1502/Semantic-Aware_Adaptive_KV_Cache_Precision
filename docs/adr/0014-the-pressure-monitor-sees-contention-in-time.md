@@ -808,10 +808,13 @@ of those recordings is made.
   There is no script. For part of the time the owner holds the engine,
   Qwen2.5-1.5B at 32K positions and FP16, with `tools/hold_engine.py
   --labels` on the recorder's FIFO.
-  - A hold labels its **held span**, from its cache's being full to its
-    end, with an action naming its pid (`contention.hold_action`). The
-    end is labelled whether the hold was stopped, ran out of memory or
-    failed, before anything is released.
+  - A hold labels its **run**, from before it loads anything to its exit
+    (`contention.run_action`), and its **held span**, from its cache's
+    being full to its end (`contention.hold_action`), each with an action
+    naming its pid. The held span's end is labelled whether the hold was
+    stopped, ran out of memory or failed, before the cache is released. A
+    hold can run out only while its cache still grows, so one that runs
+    out has a run and, unless it ran out on a later pass, no held span.
   - On recording days no other GPU work of the project's runs: whatever
     it took would count as contention.
   - The laptop is kept from sleeping while the recorder runs.
@@ -825,14 +828,18 @@ of those recordings is made.
     recording's end is counted, but not rated, as RQ1's pooled statistics
     left it out.
   - The engine's own spikes are counted apart: those whose attribution
-    names a hold's pid, such as loading its weights and its prefill. They
-    are not contention.
+    names a pid the engine's labels name, such as loading its weights and
+    its prefill, whether or not the hold lived to fill its cache. They are
+    not contention.
+  - A recording analysed more than once counts once, as its latest entry.
   - The amplitudes of all spikes, of the recovered and of the lasting
     drops are given at P10, the median, P90 and the max.
   - Each recording is a `contention-trace` entry of its own. The pool is a
     `contention-rate-summary` entry.
 - **The held-out evaluation.** Every held span is replayed whole: `tools/
-  evaluate_monitor.py replay --hold K`, from its start to its end. The
+  evaluate_monitor.py replay --hold K`, from its start to its end. This is
+  #190's S4 path: `replay.held` and `replay.to_schedule`, as S4 and #65
+  replay RQ1's recordings. The
   original engine is taken off by the pid its labels name, on a base that
   leaves the original's headroom, as #65's replays did.
   - The monitor runs at ADR-0013's thresholds and K = 3, which #219's
@@ -852,7 +859,11 @@ of those recordings is made.
   a minute to load the model. The held time chosen is the GPU time.
   - The recorder writes about 3.3 MB an hour: 2.55 MB of device trace,
     0.75 of processes stream and next to nothing of labels, as measured
-    over RQ1's 2.2 hours of recordings. A ten-hour day is about 33 MB.
+    over RQ1's 2.2 hours of recordings. A ten-hour day is about 33 MB. The
+    processes stream grows with the processes on the GPU, so the figure for
+    natural use is an estimate until its recordings are made.
+  - The recorder refuses an `--out` that exists, so that starting it again
+    after a crash cannot overwrite the morning's recording.
   - It keeps its device samples in host memory at 40 bytes each, about
     7 MiB an hour (`recorder._Samples`). Before #219 it kept them as
     Python tuples, about 240 bytes each.

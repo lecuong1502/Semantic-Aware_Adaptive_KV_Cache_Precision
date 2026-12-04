@@ -141,16 +141,16 @@ def test_each_hold_of_a_day_of_natural_use_is_a_window_to_replay(tmp_path):
         labels.row(10**12 + int(at_s * 1e9), 0.0, event, contention.hold_action(42))
     labels.close({"labels": 3, "rejected": 0})
 
-    first = replay.hold_window(path, 1)
-    assert first == replay.HoldWindow(42, 5.0, 12.0)
-    assert replay.hold_window(path, 2) == replay.HoldWindow(42, 14.0, pytest.approx(19.8))
+    first = replay.held_span(path, 1)
+    assert first == replay.HeldSpan(42, 5.0, 12.0)
+    assert replay.held_span(path, 2) == replay.HeldSpan(42, 14.0, pytest.approx(19.8))
     held = replay.held(path, start_s=first.start_s, end_s=first.end_s,
                        engine_pid=first.engine_pid)
     assert held.engine_pid == 42 and held.t_s[-1] == pytest.approx(7.0, abs=0.02)
     assert held.bytes.max() == 200 * MiB  # the others' spike, the engine's growth off
     for k in (0, 3):
         with pytest.raises(ValueError, match="holds 2"):
-            replay.hold_window(path, k)
+            replay.held_span(path, k)
 
     # The monitor's evaluation replays a hold whole, as natural use's own
     # workload, the engine its labels name taken off.
@@ -169,7 +169,7 @@ def test_each_hold_of_a_day_of_natural_use_is_a_window_to_replay(tmp_path):
 
     recorder.labels_path(path).unlink()
     with pytest.raises(ValueError, match="holds 0"):
-        replay.hold_window(path, 1)
+        replay.held_span(path, 1)
 
 
 def test_a_replay_on_the_device_is_recorded_with_the_schedule_in_place(tmp_path):

@@ -318,6 +318,16 @@ def test_a_day_of_natural_use_is_rated_per_hour_with_the_engine_s_own_spikes_apa
 
     # A hold ends where its labels end it, or, never ended, nowhere; beside
     # a scenario's actions it is not one of them.
+    # A hold that ran out before its cache was full has no held span; its
+    # run's labels still name its pid, and its spikes are still its own.
+    run = np.array([(T0 + int(1490e9), 0.0, recorder.START, contention.run_action(400)),
+                    (T0 + int(1550e9), 0.0, recorder.END, contention.run_action(400))],
+                   dtype=recorder.LABEL_DTYPE)
+    ran_out = contention.analyse(samples, stream, run)
+    assert ran_out["holds"] == [] and "by_action" not in ran_out
+    assert ran_out["rate"]["engine_spikes"] == 1
+    assert ran_out["rate"]["per_hour"]["lasting"] == pytest.approx(2, rel=0.01)
+
     unended = contention.analyse(samples, stream, hold_labels((400, 1600, None)))
     assert unended["holds"] == [{"pid": 400, "start_s": 1600.0, "end_s": None}]
     idle = np.array([(T0 + int(5e9), 0.0, recorder.START, "idle"),
@@ -347,6 +357,11 @@ def test_the_rate_pools_every_natural_recording_over_its_hours():
     assert pooled["amplitude_mib"]["lasting"]["n"] == 1
     assert [r["entry"] for r in pooled["recordings"]] == ["ab", "cd"]
     assert contention.pooled_rate([])["per_hour"] is None
+    # A recording analysed again counts once, as its latest entry.
+    again = {**a, "sha256": "ef"}
+    assert contention.pooled_rate([a, b, again])["recorded_hours"] == 4.0
+    assert [r["entry"] for r in contention.pooled_rate([a, b, again])["recordings"]] == \
+        ["cd", "ef"]
 
 
 def test_the_summary_tool_logs_the_rate_of_natural_use_apart_from_rq1(tmp_path, monkeypatch,

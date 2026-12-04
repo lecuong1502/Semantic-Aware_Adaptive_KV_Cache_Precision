@@ -145,7 +145,7 @@ class ReplayWorkload:
         self.args = args
         engine_pid = None
         if args.hold is not None:
-            engine_pid, args.start_s, args.end_s = replay.hold_window(args.recording, args.hold)
+            engine_pid, args.start_s, args.end_s = replay.held_span(args.recording, args.hold)
         elif args.start_s is None:
             args.start_s = replay.scenario_start_s(args.recording)
         self.original = replay.held(args.recording, start_s=args.start_s, end_s=args.end_s,
@@ -162,12 +162,12 @@ class ReplayWorkload:
 
     def config(self) -> dict:
         a = self.args
-        natural = {} if a.hold is None else {"workload": evaluation.NATURAL_WORKLOAD,
-                                             "hold": a.hold}
-        return {"workload": "replayed RQ1 recording", "recording": a.recording.name,
+        workload = ({"workload": "replayed RQ1 recording"} if a.hold is None
+                    else {"workload": evaluation.NATURAL_WORKLOAD, "hold": a.hold})
+        return {**workload, "recording": a.recording.name,
                 "recording_sha256": benchlog.file_sha256(a.recording),
                 "from_s": a.start_s, "to_s": a.end_s, "engine_pid": self.original.engine_pid,
-                "original_headroom_mib": self.original.headroom_bytes / MIB, **natural}
+                "original_headroom_mib": self.original.headroom_bytes / MIB}
 
     def results(self, started: int, end: int, episodes, events, thresholds) -> dict:
         # The original's own true RED, over the samples replayed.

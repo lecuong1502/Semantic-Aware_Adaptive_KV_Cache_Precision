@@ -52,11 +52,14 @@ The status file is rewritten, whole, four times a second:
        released its cache and weights, by NVML: the CUDA context}}
 
 With --labels, the FIFO of a recorder running in a day of natural use
-(#219, tools/record_contention.py --labels), the hold labels its span there:
-it starts when the cache first holds the full context, and ends when the
-hold does, stopped, out of memory or failed, before anything is released.
-The action names the hold's pid (microinfer.contention.hold_action), so
-that the span is replayed with this engine taken off. A --labels that is
+(#219, tools/record_contention.py --labels), the hold labels two spans
+there, each naming its pid: its run, from before anything is loaded to its
+exit (microinfer.contention.run_action), so that every spike it causes is
+set apart from the contention, even if it runs out before its cache is
+full; and its held span (microinfer.contention.hold_action), from when the
+cache first holds the full context to when the hold ends, stopped, out of
+memory or failed, before the cache is released, so that the span is
+replayed with this engine taken off. A --labels that is
 not a FIFO is refused at once; a recorder that is not listening costs the
 hold nothing but the label, and a warning says so.
 
@@ -186,29 +189,42 @@ class Status:
 
 
 class HoldLabels:
-    """The hold's span, labelled on a recorder's FIFO (#219): a start once
-    the cache is full, and an end when the hold ends, if it started. A label
-    no recorder takes is warned of, not raised: the hold goes on."""
+    """The hold, labelled on a recorder's FIFO (#219): its run, from before
+    anything is loaded to its exit, and its held span, from its cache's
+    being full to the hold's end, each naming its pid. A label no recorder
+    takes is warned of, not raised: the hold goes on."""
 
     def __init__(self, fifo: Path | None):
-        self._fifo, self._action, self.started = fifo, contention.hold_action(os.getpid()), False
+        pid = os.getpid()
+        self._fifo, self.held = fifo, False
+        self._run, self._hold = contention.run_action(pid), contention.hold_action(pid)
 
-    def _send(self, event: str) -> None:
+    def _send(self, event: str, action: str) -> None:
+        if self._fifo is None:
+            return
         try:
-            recorder.send_label(self._fifo, event, self._action)
+            recorder.send_label(self._fifo, event, action)
         except (recorder.NoRecorder, OSError) as exc:
-            print(f"warning: the hold's {event} label was not taken: {exc}", file=sys.stderr,
-                  flush=True)
+            print(f"warning: the label {event} {action} was not taken: {exc}",
+                  file=sys.stderr, flush=True)
 
-    def full(self) -> None:
-        if self._fifo is not None and not self.started:
-            self.started = True
-            self._send(recorder.START)
+    def run_starts(self) -> None:
+        self._send(recorder.START, self._run)
 
-    def end(self) -> None:
-        if self.started:
-            self.started = False
-            self._send(recorder.END)
+    def run_ends(self) -> None:
+        self._send(recorder.END, self._run)
+
+    def cache_full(self) -> None:
+        """The held span starts, once."""
+        if not self.held:
+            self.held = True
+            self._send(recorder.START, self._hold)
+
+    def hold_ends(self) -> None:
+        """The held span ends, if it started."""
+        if self.held:
+            self.held = False
+            self._send(recorder.END, self._hold)
 
 
 def main(argv: list[str]) -> int:
@@ -227,7 +243,16 @@ def main(argv: list[str]) -> int:
         parser.error(f"--labels {args.labels} is not a FIFO: start the recorder with "
                      f"--labels first")
     labels = HoldLabels(args.labels)
+    labels.run_starts()  # before the engine takes anything
+    try:
+        return hold(parser, args, labels)
+    finally:
+        labels.run_ends()
 
+
+def hold(parser: argparse.ArgumentParser, args: argparse.Namespace,
+         labels: HoldLabels) -> int:
+    """Load, hold until told to stop or out of memory, and release."""
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
@@ -245,7 +270,7 @@ def main(argv: list[str]) -> int:
         nonlocal announced
         status.update(state, position)
         if state == DECODING and position == context:
-            labels.full()
+            labels.cache_full()
         if state == DECODING and not announced:
             announced = True
             print(f"ready: prefilled {prompt_positions} positions, decoding", flush=True)
@@ -260,7 +285,7 @@ def main(argv: list[str]) -> int:
             try:
                 engine.hold(prompt, context=context, stop=stop, report=report)
             finally:
-                labels.end()  # before anything is released
+                labels.hold_ends()  # before anything is released
     except OutOfMemory as exc:
         failure = status.record_failure(str(exc))
         # Leaving this block drops the exception, and with its traceback the

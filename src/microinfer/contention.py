@@ -17,12 +17,13 @@ A recording's spikes (spikes.py) become RQ1's results here:
   recorded time, gaps left out, once there are ten minutes of it.
 - **The engine held in natural use** (#219). A day of ordinary use is
   recorded with no script, the engine held at 32K positions for part of it
-  (tools/hold_engine.py --labels). Each hold labels its span, from its
-  cache's being full to its end, with an action of its own naming its pid
-  (hold_action). Those labels are not actions: a recording that has no
-  others is unlabelled still, and its rate (rate) counts the contention
-  alone, every spike the engine's pid is named for set apart, the load
-  of its weights and its prefill among them.
+  (tools/hold_engine.py --labels). Each hold labels its run, from its start
+  to its exit (run_action), and its held span, from its cache's being full
+  to its end (hold_action), with actions naming its pid. Those labels are
+  not actions: a recording that has no others is unlabelled still, and its
+  rate (rate) counts the contention alone, every spike the engine's pid is
+  named for set apart, the load of its weights and its prefill among them,
+  whether or not the hold lived to fill its cache.
 - **Sensitivity.** Spike counts at 32, 64 and 128 MiB, the release at half
   of each, in total and per action.
 - **The log.** log_recording appends one benchmark-log entry per recording,
@@ -56,7 +57,10 @@ DEFAULT_MIN_SHARE = 0.25
 MIN_RATE_SECONDS = 600.0
 NO_ACTION = "(between actions)"
 NO_PROCESS = "(none)"
-#: The action a hold labels its span with, its pid after it (#219).
+#: The actions a hold labels on the recorder, its pid after each (#219):
+#: its run, from its start to its exit, and its held span, from its cache's
+#: being full to its end.
+ENGINE_RUN = "engine-run"
 ENGINE_HOLD = "engine-hold"
 
 
@@ -178,15 +182,29 @@ def _tally(names) -> dict[str, int]:
 
 
 def hold_action(pid: int) -> str:
-    """The action a hold of the engine labels its span with: ENGINE_HOLD
-    and its pid."""
+    """The action a hold of the engine labels its held span with:
+    ENGINE_HOLD and its pid."""
     return f"{ENGINE_HOLD} {pid}"
 
 
-def _hold_pid(action: str) -> int | None:
-    """The pid a hold's action names, None for any other action."""
+def run_action(pid: int) -> str:
+    """The action a hold labels its whole run with, from its start to its
+    exit: ENGINE_RUN and its pid. A hold that runs out of memory, or is
+    stopped, before its cache is full has a run and no held span, and its
+    spikes are still its own."""
+    return f"{ENGINE_RUN} {pid}"
+
+
+def _engine_pid(action: str, kinds=(ENGINE_RUN, ENGINE_HOLD)) -> int | None:
+    """The pid an engine's action of one of `kinds` names, None for any
+    other action."""
     head, _, pid = str(action).partition(" ")
-    return int(pid) if head == ENGINE_HOLD and pid.isdigit() else None
+    return int(pid) if head in kinds and pid.isdigit() else None
+
+
+def _hold_pid(action: str) -> int | None:
+    """The pid a held span's action names, None for any other action."""
+    return _engine_pid(action, (ENGINE_HOLD,))
 
 
 @dataclass(frozen=True)
@@ -218,10 +236,17 @@ def holds(labels: np.ndarray | None) -> list[Hold]:
 
 
 def _actions(labels: np.ndarray | None) -> np.ndarray | None:
-    """`labels` without the holds': the actions of a scenario."""
+    """`labels` without the engine's: the actions of a scenario."""
     if labels is None:
         return None
-    return labels[np.array([_hold_pid(a) is None for a in labels["action"]], dtype=bool)]
+    return labels[np.array([_engine_pid(a) is None for a in labels["action"]], dtype=bool)]
+
+
+def _engine_pids(labels: np.ndarray | None) -> set[int]:
+    """Every pid the engine's labels name, its runs' and its held spans'."""
+    if labels is None:
+        return set()
+    return {pid for a in labels["action"] if (pid := _engine_pid(a)) is not None}
 
 
 def rate(found: list[dict], seconds: float) -> dict:
@@ -263,7 +288,7 @@ def analyse(samples: np.ndarray, stream: ProcessStream, labels: np.ndarray | Non
     found = find(threshold_bytes)
     named = [attribute(s, stream, min_share=min_share) for s in found]
     held = holds(labels)
-    engines = {h.pid for h in held}
+    engines = _engine_pids(labels)
     labels = _actions(labels)
     labelled = labels is not None and len(labels) > 0
 
@@ -351,9 +376,15 @@ def pooled(entries) -> dict:
             "duration_ms": percentiles([s["duration_ms"] for s in kept
                                         if s["ending"] == "recovered"]),
             "attributed": sum(s["process"] is not None for s in kept),
-            "recordings": [{"entry": entry["sha256"], "trace": entry["config"]["trace"],
-                            "sha256": entry["config"]["files"][entry["config"]["trace"]]}
-                           for entry in entries]}
+            "recordings": [_named(entry) for entry in entries]}
+
+
+def _named(entry: dict) -> dict:
+    """A "contention-trace" entry as a summary names it: by its hash, and
+    its trace's name and hash."""
+    trace = entry["config"]["trace"]
+    return {"entry": entry["sha256"], "trace": trace,
+            "sha256": entry["config"]["files"][trace]}
 
 
 #: The collection issues of the natural use the monitor is held out on (#219).
@@ -364,13 +395,15 @@ def pooled_rate(entries) -> dict:
     """The rate (see rate) over every recording in `entries`,
     "contention-trace" entries of natural use: their spikes together, over
     all their recorded time; and each recording, by its entry's hash and
-    its trace's."""
+    its trace's. A trace analysed more than once counts once, as its latest
+    entry."""
     entries = list(entries)
+    latest = {_named(entry)["sha256"]: k for k, entry in enumerate(entries)}
+    entries = [entries[k] for k in sorted(latest.values())]
     found = [s for entry in entries for s in entry["results"]["spikes"]]
     seconds = sum(entry["results"]["recorded_hours"] for entry in entries) * 3600
     return {**rate(found, seconds),
-            "recordings": [{"entry": entry["sha256"], "trace": entry["config"]["trace"],
-                            "sha256": entry["config"]["files"][entry["config"]["trace"]],
+            "recordings": [{**_named(entry),
                             "recorded_hours": entry["results"]["recorded_hours"],
                             "holds": len(entry["results"].get("holds", []))}
                            for entry in entries]}
