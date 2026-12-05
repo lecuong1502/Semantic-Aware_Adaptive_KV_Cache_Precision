@@ -947,3 +947,32 @@ here, before any is made.
 - **GPU hours.** About four. In #216's matrix a run took about 10
   minutes for B1 and B8, and 13 to 25 for B6. The applications' compute
   slows each run further. The idle runs add about 40 minutes.
+
+### As measured (#220)
+
+The owner ran the three idle runs and nine live runs on 2026-12-05,
+each idle run beside its condition's first live run (`live-summary`
+`39c22d27`).
+
+- **Endings.** All nine live runs completed every token: B1, B8 and B6
+  three of three. No plan failed and the monitor's thread raised nothing.
+- **One partial run.** In B1's run 0 the browser closed its connection
+  during the 5-tab span. Its other tabs, YouTube and the WebGL page did
+  not open, and the run met VLC alone. It is kept as logged; the ranges
+  below are of B1's two full runs.
+- **Headroom.** The lowest free memory after the take was 66 and 184 MiB
+  for B1, 272 to 516 for B8 and 528 to 601 for B6. B1 thus came within
+  66 MiB of the device's limit and survived: on this day the
+  applications left room for FP16, as the amendment allowed.
+- **B6's plans.** 14, 58 and 131 plans returned 600 to 794 MiB. B6 held
+  7.6 to 9.0 effective bits over the run, at FP16 24 to 38% of it. Since
+  B1 survived, these downgrades were not needed to survive here.
+- **Slowdown.** With every application open, decode ran 15 to 18%
+  slower than the idle run over the same positions for B1, 19 to 22% for
+  B8 and 22 to 40% for B6 with its plans. Over the whole generation, B1
+  decoded at 24.4 to 24.7 tokens/s against 28.1 idle, B8 at 21.9 to 22.7
+  against 26.3, and B6 at 14.7 to 17.7 against 22.2.
+- **In the paper.** A paragraph after the restart baselines, a "Live"
+  column in the matrix's table, an appendix table, and a sentence among
+  the limitations: the live runs illustrate the simulator's results and
+  do not replace them.
