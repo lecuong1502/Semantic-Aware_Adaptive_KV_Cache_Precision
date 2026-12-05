@@ -213,20 +213,31 @@ def test_a_recorder_that_fails_is_raised_at_close(tmp_path, monkeypatch):
 
 
 def test_a_run_s_contention_is_a_shortfall_a_schedule_or_the_applications():
-    with pytest.raises(ValueError):
-        survival.run(None, None, 1, contention_at=1, out="x", simulator_context_bytes=0,
-                     shortfall_bytes=1, apps=object())
+    for wrong in ({"shortfall_bytes": 1, "apps": object()},
+                  {"schedule": lambda h: None, "apps": object()},
+                  {"pulse_s": 1.0, "apps": object()},
+                  {"shortfall_bytes": 1, "schedule": lambda h: None}, {}):
+        with pytest.raises(ValueError):
+            survival.run(None, None, 1, contention_at=1, out="x", simulator_context_bytes=0,
+                         **wrong)
 
 
 # -- the tools ---------------------------------------------------------------------------
 
 
-def test_the_tool_refuses_a_live_run_with_the_simulator_s_settings(tmp_path):
+def refused(tool, argv, capsys) -> str:
+    """What the tool says as it refuses `argv`, before it loads anything."""
+    with pytest.raises(SystemExit):
+        tool.main(argv)
+    return capsys.readouterr().err
+
+
+def test_the_tool_refuses_a_live_run_with_the_simulator_s_settings(tmp_path, capsys):
     tool = load_tool("survival_experiment")
     for extra in (["--shortfall", "10"], ["--pulse", "5"]):
-        with pytest.raises(SystemExit):
-            tool.main(["adaptive", "--scenario", matrix.LIVE, *extra,
-                       "--out", str(tmp_path / "x.csv.gz"), "--issue", "220"])
+        err = refused(tool, ["adaptive", "--scenario", matrix.LIVE, *extra,
+                             "--out", str(tmp_path / "x.csv.gz"), "--issue", "220"], capsys)
+        assert "a live run's contention is the applications" in err
 
 
 def test_the_matrix_tool_runs_live_and_idle_runs_on_the_matrix_s_generation(tmp_path):
@@ -257,8 +268,9 @@ def test_the_tool_logs_a_live_run_and_an_idle_run(which, tmp_path, monkeypatch):
     out = tmp_path / f"{which}.csv.gz"
     assert tool.main(["adaptive", "--scenario", which, "--run", "0", "--out", str(out),
                       "--issue", "220", "--model", NAME, "--prompt-positions", "1024",
-                      "--new-tokens", "300", "--contention-at", "512",
-                      "--hold", "0.2", "--gap", "0.1", "--log", str(log)]) == 0
+                      "--new-tokens", "300", "--contention-at", "512", "--log", str(log),
+                      *(["--hold", "0.2", "--gap", "0.1"] if which == matrix.LIVE else [])
+                      ]) == 0
     (e,) = benchlog.read(log)
     assert e["kind"] == matrix.LIVE_KIND
     assert matrix.run_of(e) == matrix.MatrixRun("B6", which, 0)
@@ -267,7 +279,7 @@ def test_the_tool_logs_a_live_run_and_an_idle_run(which, tmp_path, monkeypatch):
     assert r["live"]["clock"][0][1] >= 0.0 and r["live"]["clock"][-1][0] == 1024 + 299
     labels = [s["label"] for s in r["live"]["spans"]]
     assert labels[-1] == (live.ALL_OPEN if which == matrix.LIVE else "idle")
-    assert r["lowest_headroom_mib"] > 0
+    assert r["lowest_headroom_mib"] > 0 and r["live"]["error"] is None
     files = e["config"]["files"]
     assert f"{which}.labels.csv.gz" in files and f"{which}.scenario.json" in files
     assert e["config"]["live_rule"]["actions"] == (list(live.ACTIONS) if which == matrix.LIVE
@@ -294,3 +306,35 @@ def test_the_summary_tool_logs_the_live_runs_and_prints_their_table(tmp_path, mo
     assert len(summary["results"]["entries"]) == 2
     printed = capsys.readouterr().out
     assert "| B1 | 1/1 |" in printed
+
+
+def test_an_idle_run_of_any_run_number_is_its_condition_s_and_other_models_are_left_out():
+    idle = entry("B1", matrix.IDLE, 1, clock=[[16384, 0.0], [32767, 819.15]])
+    other = {**entry("B6", matrix.LIVE, 0), "model": "another-model"}
+    s = live.summarise([idle, entry("B1", matrix.LIVE, 0), other])
+    assert s["conditions"]["B1"]["idle"] == "B1-idle-1"
+    assert "B6" not in s["conditions"]
+
+
+def test_applications_that_fail_are_logged_with_the_error_and_closing_twice_is_once(
+        tmp_path, monkeypatch):
+    """A failure of the applications' thread does not lose the run: its
+    error is kept for the log. A second close, as survival.run's finally
+    makes after a failed start, does nothing."""
+    def broken(*_, **__):
+        raise RuntimeError("the desktop is gone")
+
+    monkeypatch.setattr(live.scenario, "run", broken)
+    apps = live.Apps(tmp_path / "x.csv.gz", FakeDesktop(), matrix.IDLE)
+    apps.start()
+    apps.close()
+    apps.close()
+    assert "the desktop is gone" in apps.error
+
+
+def test_the_tool_refuses_a_span_s_timing_for_a_run_that_opens_nothing(tmp_path, capsys):
+    tool = load_tool("survival_experiment")
+    for which in ("S1", "S5", matrix.IDLE):
+        err = refused(tool, ["adaptive", "--scenario", which, "--gap", "5",
+                             "--out", str(tmp_path / "x.csv.gz"), "--issue", "220"], capsys)
+        assert "--hold and --gap" in err

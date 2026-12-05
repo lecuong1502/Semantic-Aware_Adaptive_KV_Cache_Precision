@@ -928,8 +928,10 @@ here, before any is made.
   - its ending and plans, as a survival run's;
   - the monitor's detection against the run's trace;
   - its **clock**: decoded positions against seconds from the take,
-    every 128th position;
-  - each span's times and what it opened;
+    every 16th position, about a second of decode, so that a plan's
+    stall stays in the span it fell in;
+  - each span's times and what it opened, and any error that stopped
+    the applications, the run going on;
   - the lowest headroom the recorder saw.
 
   The trace, its labels and the scenario's log are hashed with it.

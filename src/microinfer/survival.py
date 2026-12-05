@@ -65,7 +65,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -77,6 +77,9 @@ from .engine import (COMPLETE, Ending, Engine, PlanRecord, PressureRecord, Resta
 from .footprint import MIB
 from .monitor import PressureEvent, Thresholds
 from .schedule import Schedule
+
+if TYPE_CHECKING:
+    from . import live
 
 #: How a static run that ran out ends: generate raises, it does not end.
 OUT_OF_MEMORY = "out of memory"
@@ -302,7 +305,8 @@ def sample(engine: Engine, state: str, position: int) -> Step:
 def run(engine: Engine, prompt: np.ndarray, new_tokens: int, *, contention_at: int,
         out: str | Path, simulator_context_bytes: int, shortfall_bytes: int | None = None,
         pulse_s: float | None = None,
-        schedule: Callable[[int], Schedule] | None = None, apps=None) -> Run:
+        schedule: Callable[[int], Schedule] | None = None,
+        apps: live.Apps | None = None) -> Run:
     """Generate `new_tokens` after `prompt` with the engine's monitor on and
     plans measured, while the recorder records the device to `out`. When
     the cache first reports `contention_at` positions or more, the
@@ -318,10 +322,9 @@ def run(engine: Engine, prompt: np.ndarray, new_tokens: int, *, contention_at: i
     taken. Every step is sampled into the run's timeline.
     A static engine that runs out raises OutOfMemory, which is caught and
     summarised; an adaptive one ends as its `ending` says."""
-    simulated = shortfall_bytes is not None or schedule is not None
-    if (apps is not None and (simulated or pulse_s is not None)) or (
-            apps is None and (schedule is None) == (shortfall_bytes is None)) or (
-            schedule is not None and pulse_s is not None):
+    # One contention: a shortfall, which alone may be pulsed, a schedule, or the apps.
+    given = [x is not None for x in (shortfall_bytes, schedule, apps)]
+    if sum(given) != 1 or (pulse_s is not None and shortfall_bytes is None):
         raise ValueError("a run's contention is a shortfall, pulsed or kept, a schedule, "
                          "or the applications")
     context = len(prompt) + new_tokens - 1

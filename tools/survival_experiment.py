@@ -169,9 +169,9 @@ def main(argv: list[str]) -> int:
                              "the engine's default unless given. A large one, 1000, keeps "
                              "chunks of 512 under pressure too, as before #135, which "
                              "#214's reaction is set against")
-    parser.add_argument("--hold", type=float, default=rq1_scenario.Timing.hold_s,
+    parser.add_argument("--hold", type=float, default=None,
                         help="a live run's seconds a span (#220), RQ1's by default")
-    parser.add_argument("--gap", type=float, default=rq1_scenario.Timing.gap_s,
+    parser.add_argument("--gap", type=float, default=None,
                         help="a live run's seconds between spans, RQ1's by default")
     parser.add_argument("--log", type=Path, default=benchlog.DEFAULT_LOG)
     args = parser.parse_args(argv)
@@ -197,6 +197,8 @@ def main(argv: list[str]) -> int:
                     or args.on_oom is not None):
         parser.error("a live run's contention is the applications: --shortfall, --pulse and "
                      "--on-oom are the simulator's runs'")
+    if args.scenario != matrix.LIVE and (args.hold is not None or args.gap is not None):
+        parser.error("--hold and --gap time a live run's spans; this run opens nothing")
     shortfall = (None if scheduled or is_live
                  else 256.0 if args.shortfall is None else args.shortfall)
     condition = (matrix.OFFLOADING if offloads
@@ -211,7 +213,8 @@ def main(argv: list[str]) -> int:
     # take is set from has been read: measured once, before the engine loads.
     # A live run starts no simulator.
     context_bytes = 0 if is_live else replay.simulator_context_bytes(args.out.parent)
-    timing = rq1_scenario.Timing(hold_s=args.hold, gap_s=args.gap)
+    timing = rq1_scenario.Timing(**{k: v for k, v in (("hold_s", args.hold),
+                                                      ("gap_s", args.gap)) if v is not None})
     if is_live:
         video = rq1_scenario.fetch_video() if args.scenario == matrix.LIVE else None
         desktop = rq1_scenario.Desktop("chrome", video)
@@ -257,8 +260,8 @@ def main(argv: list[str]) -> int:
     files = replay.files(args.out) + [pressure, timeline]
     if is_live:
         log_path = rq1_scenario.log_path(args.out)
-        log_path.write_text(json.dumps({"config": live_rule, "spans": apps.log}, indent=1)
-                            + "\n")
+        log_path.write_text(json.dumps({"config": live_rule, "spans": apps.log,
+                                        "error": apps.error}, indent=1) + "\n")
         files += [recorder.labels_path(args.out), log_path]
     context = args.prompt_positions + args.new_tokens - 1
     config = {"issue": args.issue, "engine": args.engine, "condition": condition,
@@ -325,7 +328,8 @@ def main(argv: list[str]) -> int:
         _, samples = recorder.read(args.out)
         results["lowest_headroom_mib"] = int(samples["free_bytes"].min()) / MIB
         results["live"] = {"clock": live.clock(result.timeline, result.took_at_seconds),
-                           "spans": apps.spans_since(result.took_at_seconds)}
+                           "spans": apps.spans_since(result.took_at_seconds),
+                           "error": apps.error}
     if args.pulse is not None:
         results["recovery"] = survival.recovery(
             result, engine.plans, cooldown_seconds=engine.kv_upgrade_cooldown_seconds)

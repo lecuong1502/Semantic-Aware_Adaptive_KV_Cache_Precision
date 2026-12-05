@@ -48,6 +48,9 @@ from . import recorder, scenario
 from .engine import DECODING
 from .survival_matrix import IDLE, LIVE, LIVE_KIND
 
+#: The model the live runs are made on, the survival matrix's.
+MODEL = "qwen2.5-1.5b-instruct"
+
 #: The actions of RQ1's scenario a live run opens (scenario.ACTIONS): the
 #: tabs, YouTube at 2160p, the WebGL page and VLC at 2160p, in RQ1's order.
 ACTIONS = (2, 4, 6, 7)
@@ -55,8 +58,9 @@ ACTIONS = (2, 4, 6, 7)
 ALL_OPEN = "all-open"
 #: How long the last span is held at most: the generation ends it first.
 KEEP_S = 24 * 3600.0
-#: Every how many positions a run's clock keeps one.
-CLOCK_EVERY = 128
+#: Every how many positions a run's clock keeps one: about a second of
+#: decode, so that a plan's stall stays within the span it fell in.
+CLOCK_EVERY = 16
 #: How long `Apps.start` waits for the recorder to listen for its labels.
 READY_TIMEOUT_S = 30.0
 #: The kind of the entry tools/summarise_live.py logs.
@@ -86,9 +90,11 @@ class Apps:
     schedule, each labelled in the recording; `close`, as the generation
     ends, cuts the span under way short with its end label, closes every
     application and stops the recorder, raising what stopped it, if
-    anything did. `log` is the scenario's log, each span's times on the
-    monotonic clock (scenario.run), and `started_ns` when the recorder
-    started, on that clock."""
+    anything did; closing again does nothing. `log` is the scenario's log,
+    each span's times on the monotonic clock (scenario.run), `error` what
+    stopped the applications' thread, if anything did, kept for the run's
+    entry rather than raised, and `started_ns` when the recorder started,
+    on that clock."""
 
     def __init__(self, out: str | Path, desktop, which: str,
                  timing: scenario.Timing = scenario.Timing()):
@@ -96,6 +102,8 @@ class Apps:
         self.spans = spans(which, desktop, timing)
         self.started_ns: int | None = None
         self.log: list[dict] = []
+        self.error: str | None = None
+        self._closed = False
         self._fifo = Path(tempfile.mkdtemp(prefix="microinfer-live-")) / "labels.fifo"
         self._stop, self._recorded = threading.Event(), threading.Event()
         self._failure: list[BaseException] = []
@@ -111,8 +119,11 @@ class Apps:
                 self._stop.set()
 
         def play() -> None:
-            self.log = scenario.run(self.spans, self.desktop, self._label, self._stop,
-                                    self.gap_s)
+            try:
+                self.log = scenario.run(self.spans, self.desktop, self._label, self._stop,
+                                        self.gap_s)
+            except Exception as exc:  # noqa: BLE001 - logged with the run, which goes on
+                self.error = f"{type(exc).__name__}: {exc}"
 
         self.started_ns = time.monotonic_ns()
         self._recording = threading.Thread(target=record, name="live-recorder")
@@ -131,6 +142,9 @@ class Apps:
         recorder.send_label(self._fifo, event, action, wait=10.0)
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         self._stop.set()
         if self._playing is not None:  # the applications, closed with their last label
             self._playing.join()
@@ -197,13 +211,16 @@ def idle_speed(clock: Sequence[Sequence[float]], from_position: float,
 # -- the summary -------------------------------------------------------------------------
 
 
-def latest(entries: Sequence[dict]) -> dict[tuple[str, str, int], dict]:
-    """Each live and idle run's latest entry, by (condition, run kind, run)."""
+def latest(entries: Sequence[dict], model: str = MODEL) -> dict[tuple[str, str, int], dict]:
+    """Each live and idle run of `model`'s latest entry, by (condition,
+    run kind, run), in the order they were logged."""
     kept: dict[tuple[str, str, int], dict] = {}
     for e in entries:
-        if e["kind"] == LIVE_KIND:
+        if e["kind"] == LIVE_KIND and e["model"] == model:
             c = e["config"]
-            kept[c["condition"], c["scenario"], c["run"]] = e
+            key = c["condition"], c["scenario"], c["run"]
+            kept.pop(key, None)  # moved to where it was logged again
+            kept[key] = e
     return kept
 
 
@@ -236,16 +253,18 @@ def _run(e: dict, idle: dict | None) -> dict:
             "spans": [against_idle(span) for span in r["live"]["spans"]]}
 
 
-def summarise(entries: Sequence[dict]) -> dict:
+def summarise(entries: Sequence[dict], model: str = MODEL) -> dict:
     """The live runs of `entries` by condition, each run's latest entry:
     how many survived, each run's ending, plans, lowest headroom and held
     bits, its spans' speeds against its condition's idle run over the same
     positions, and each span's median slowdown over the runs; with the
-    entries pooled, by hash."""
-    runs = latest(entries)
+    entries pooled, by hash. A condition's idle run is the latest logged,
+    whatever its number."""
+    runs = latest(entries, model)
     out: dict[str, dict] = {}
     for condition in dict.fromkeys(c for c, _, _ in runs):
-        idle = runs.get((condition, IDLE, 0))
+        idle = next((e for (c, which, _), e in reversed(runs.items())
+                     if c == condition and which == IDLE), None)
         lives = [_run(runs[k], idle) for k in sorted(runs)
                  if k[0] == condition and k[1] == LIVE]
         slowdowns: dict[str, list[float]] = {}
