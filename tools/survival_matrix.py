@@ -31,6 +31,15 @@ against S5 and S1 by naming them:
     .venv/bin/python tools/survival_matrix.py --issue 218 --conditions R1 R2 \
         --scenarios S1 --out-dir data/survival/matrix-218
 
+The live runs (#220) are the same command against the real applications
+in the simulator's place, B1, B8 and B6, three runs each, and an idle run
+of each, the same generation with nothing opened (microinfer.live):
+
+    .venv/bin/python tools/survival_matrix.py --issue 220 --conditions B1 B8 B6 \
+        --scenarios live --runs 3 --out-dir data/survival/live
+    .venv/bin/python tools/survival_matrix.py --issue 220 --conditions B1 B8 B6 \
+        --scenarios idle --runs 1 --out-dir data/survival/live
+
 On the RTX 4050, #191's 72 runs of B1 to B6 took about 30 GPU-hours, before
 the engine was made faster (#204, #205, #213). On the faster engine a run
 decodes at about 21 tokens a second near 32K under pressure, as #237's S6

@@ -306,10 +306,16 @@ SCENARIOS = {
     "S4": Scenario(lambda seed, rq1: replay.to_schedule(others_held(seed, rq1)),
                    lambda seed, rq1: others_held(seed, rq1).headroom_bytes, _replay_rule),
 }
-#: The scenarios a run can face: the matrix's, and S5, the survival
-#: experiment's own step (#108).
+#: The live runs (#220, microinfer.live): the real applications of RQ1's
+#: scenario opened at the take in the simulator's place, and the idle runs,
+#: the same generation with nothing opened, which their decode is set
+#: against. Logged apart from the matrix's runs, as LIVE_KIND entries.
+LIVE, IDLE = "live", "idle"
+LIVE_KIND = "live-survival"
+#: The scenarios a run can face: the matrix's, S5, the survival
+#: experiment's own step (#108), and the live runs'.
 SCHEDULED = tuple(SCENARIOS)
-EVERY_SCENARIO = (*SCHEDULED, "S5")
+EVERY_SCENARIO = (*SCHEDULED, "S5", LIVE, IDLE)
 
 
 def describe(scenario: str, seed: int, rq1: Rq1) -> dict:
@@ -338,18 +344,19 @@ def runs(conditions: Sequence[str] = tuple(CONDITIONS), scenarios: Sequence[str]
 
 
 def run_of(entry: dict) -> MatrixRun | None:
-    """The run of the matrix a "survival" entry is, None for one of no
-    scenario's run: the survival experiment's own, before the matrix."""
+    """The run of the matrix a "survival" entry is, or a live run's
+    (LIVE_KIND), None for one of no scenario's run: the survival
+    experiment's own, before the matrix."""
     config = entry["config"]
-    if entry["kind"] != "survival" or "condition" not in config:
+    if entry["kind"] not in ("survival", LIVE_KIND) or "condition" not in config:
         return None
     return MatrixRun(config["condition"], config["scenario"], config["run"])
 
 
 def generation_of(scenario: str) -> Generation:
-    """A scenario's generation: the matrix's for S1 to S4, and for S5's
-    step the survival experiment's own, PREFILLED, which S5's cells are
-    summarised from (survival_summary.S5_GENERATION)."""
+    """A scenario's generation: the matrix's for S1 to S4 and the live
+    runs, and for S5's step the survival experiment's own, PREFILLED, which
+    S5's cells are summarised from (survival_summary.S5_GENERATION)."""
     return PREFILLED if scenario == "S5" else GENERATION
 
 
