@@ -51,49 +51,16 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.request
-import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
 
-from microinfer import benchlog, recorder, replay, scenario  # noqa: E402
+from microinfer import recorder, replay, scenario  # noqa: E402
 from microinfer.browser import end_process  # noqa: E402
 from microinfer.engine import DECODING  # noqa: E402
 
-VIDEO_URL = ("https://download.blender.org/demo/movies/BBB/"
-             "bbb_sunflower_2160p_30fps_normal.mp4.zip")
-VIDEO_ZIP = REPO / "data" / "scenario" / "bbb_sunflower_2160p_30fps_normal.mp4.zip"
-VIDEO_SHA256 = "750b255c6d9fee1e2a03a6716d4f358bca56e9115bf3e06a66162fc5272ae151"
-VIDEO = VIDEO_ZIP.with_suffix("")  # the .mp4 inside
 ENGINE_READY_TIMEOUT_S = 1800.0  # a 32K prefill on 1.5B takes minutes
-
-
-def _part(path: Path) -> Path:
-    return path.with_name(path.name + ".part")
-
-
-def fetch_video() -> Path:
-    """The 4K clip, fetched, checked and unpacked the first time. Each file
-    is written beside itself and renamed once whole, so an interrupted
-    fetch or unpacking leaves nothing that passes for done."""
-    if VIDEO.exists():
-        return VIDEO
-    if not VIDEO_ZIP.exists():
-        VIDEO_ZIP.parent.mkdir(parents=True, exist_ok=True)
-        print(f"fetching {VIDEO_URL} (632 MB)", flush=True)
-        urllib.request.urlretrieve(VIDEO_URL, _part(VIDEO_ZIP))
-        os.replace(_part(VIDEO_ZIP), VIDEO_ZIP)
-    digest = benchlog.file_sha256(VIDEO_ZIP)
-    if digest != VIDEO_SHA256:
-        raise SystemExit(f"{VIDEO_ZIP} has sha256 {digest}, not {VIDEO_SHA256}; "
-                         "delete it to fetch again")
-    with zipfile.ZipFile(VIDEO_ZIP) as z, z.open(VIDEO.name) as src, \
-            open(_part(VIDEO), "wb") as dst:
-        shutil.copyfileobj(src, dst, 1 << 20)
-    os.replace(_part(VIDEO), VIDEO)
-    return VIDEO
 
 
 def child(argv: list[str]) -> subprocess.Popen:
@@ -136,7 +103,7 @@ def main(argv: list[str]) -> int:
     desktop = scenario.Desktop(args.browser, args.video, args.youtube_video, args.call_url)
     spans = scenario.spans_for(actions, desktop, timing)  # refuses an unknown action first
     if 7 in actions and args.video is None:
-        desktop.video = fetch_video()
+        desktop.video = scenario.fetch_video()
 
     stop = threading.Event()
     children: list[subprocess.Popen] = []
