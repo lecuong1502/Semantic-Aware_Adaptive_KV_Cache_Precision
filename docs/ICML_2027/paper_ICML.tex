@@ -633,30 +633,32 @@ has no upgrade path to exercise), all at one commit (\texttt{survival-summary}
 \texttt{382d3eb2}). llama.cpp, by its cache's type, ran S1 and S5
 only, three runs each, and the restart baselines, a static FP16 engine that
 catches the error and resumes a tier lower, ran them at a later commit
-(\texttt{4b7393d1}). A Wilson 95\% interval at 5/5 is
+(\texttt{4b7393d1}). Live: against the real applications, three runs, which
+illustrate the simulator's results and do not replace them (\texttt{live-summary}
+\texttt{39c22d27}). A Wilson 95\% interval at 5/5 is
 [57, 100]\%, at 4/5 [38, 96]\%.}
 \label{tab:matrix}
 \centering
 \small
 \begin{adjustbox}{max width=\columnwidth}
-\begin{tabular}{lrrrrrr}
+\begin{tabular}{lrrrrrrr}
 \toprule
-& S1 & S2 & S3 & S4 & S5 & S6 \\
+& S1 & S2 & S3 & S4 & S5 & S6 & Live \\
 \midrule
-Static FP16 & 0/5 & 5/5 & 3/5 & 5/5 & 0/1 & -- \\
-Static INT8 & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & -- \\
-Static INT4 & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & -- \\
-Static INT2 & 5/5 & 5/5 & 5/5 & 5/5 & 1/1 & -- \\
-Adaptive, uniform & 5/5 & 5/5 & 5/5 & 5/5 & 1/1 & 1/1 \\
-Adaptive, random & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & 1/1 \\
-Adaptive, semantic & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & 1/1 \\
+Static FP16 & 0/5 & 5/5 & 3/5 & 5/5 & 0/1 & -- & 3/3 \\
+Static INT8 & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & -- & 3/3 \\
+Static INT4 & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & -- & -- \\
+Static INT2 & 5/5 & 5/5 & 5/5 & 5/5 & 1/1 & -- & -- \\
+Adaptive, uniform & 5/5 & 5/5 & 5/5 & 5/5 & 1/1 & 1/1 & -- \\
+Adaptive, random & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & 1/1 & -- \\
+Adaptive, semantic & 5/5 & 5/5 & 4/5 & 5/5 & 1/1 & 1/1 & 3/3 \\
 \midrule
-llama.cpp, f16 & 3/3 & -- & -- & -- & 3/3 & -- \\
-llama.cpp, q8\_0 & 3/3 & -- & -- & -- & 3/3 & -- \\
-llama.cpp, q4\_0 & 3/3 & -- & -- & -- & 3/3 & -- \\
+llama.cpp, f16 & 3/3 & -- & -- & -- & 3/3 & -- & -- \\
+llama.cpp, q8\_0 & 3/3 & -- & -- & -- & 3/3 & -- & -- \\
+llama.cpp, q4\_0 & 3/3 & -- & -- & -- & 3/3 & -- & -- \\
 \midrule
-Restart, prefill again & 5/5 & -- & -- & -- & 1/1 & -- \\
-Restart, spill & 5/5 & -- & -- & -- & 1/1 & -- \\
+Restart, prefill again & 5/5 & -- & -- & -- & 1/1 & -- & -- \\
+Restart, spill & 5/5 & -- & -- & -- & 1/1 & -- & -- \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}
@@ -683,8 +685,7 @@ then.
 the error and resume. A static FP16 engine so made either keeps the token ids,
 frees its cache and prefills them again a tier lower, or spills the cache to host
 memory, frees it and re-admits it there, INT8 if the whole generation fits, then
-runs the failed step again (Appendix~
-ef{app:survival}). Both completed every
+runs the failed step again (Appendix~\ref{app:survival}). Both completed every
 run of S1 and S5, each with one restart to INT8, at which the cache outlasted
 every later pulse. The user waits: 12.6--13.4\,s in S1 while 27K positions are
 prefilled again, or 2.7--3.2\,s to spill and re-admit, where the semantic
@@ -695,6 +696,22 @@ Here the restart lost less:
 the adaptive engine's 10.7--11.4 bits and 0.053--0.059, since one tier down
 for the whole cache sufficed where the plans reached INT2. Its price is the
 stall, at every failure, and a cache that never returns to FP16.
+
+\paragraph{Against the real applications.} The simulator takes memory but no
+compute. In live runs the same generation met RQ1's applications themselves,
+opened by its driver when the cache reached 16{,}384 positions: a browser with
+1, 5 and 10 tabs, YouTube at 2160p, a WebGL page and VLC playing a 2160p video,
+each for a minute, then all kept open to the end (Appendix~\ref{app:survival},
+Table~\ref{tab:live}). Static FP16, static INT8 and the semantic engine completed
+all three of their runs (Table~\ref{tab:matrix}); in one FP16 run the browser
+closed after its first span, so it met VLC alone. That day the applications left
+static FP16 66 and 184\,MiB at the lowest in its two full runs. The semantic
+engine made 14--131 plans, returned 600--794\,MiB and kept at least 528\,MiB
+free, holding 7.6--9.0 effective bits over the run: its downgrades were not
+needed to survive here. With every application open, decoding was 15--18\% slower than an idle run
+over the same positions for static FP16, 19--22\% for INT8 and 22--40\% for the
+semantic engine with its plans. Live runs do not repeat as a schedule does; they
+illustrate the simulator's results and do not replace them.
 
 \subsection{RQ3: Quality at Equal Compression}
 \label{sec:rq3}
@@ -966,7 +983,8 @@ fidelity, the needle set, RULER at 8K and S5 once; the survival matrix, the
 correlation and the 32K results are of Qwen2.5 with two.
 \textbf{Simulated contention.} RQ2 uses a simulator that takes memory but no
 compute, isolating the variable studied; replays reproduce their originals to
-within tens of MiB. \textbf{Rate.} The rate is from 1.6 hours of one evening, mostly a
+within tens of MiB. Nine live runs against the real applications, three an
+engine, all completed and illustrate rather than replace it. \textbf{Rate.} The rate is from 1.6 hours of one evening, mostly a
 browser, not a working day of other applications; of its six spikes, one, not
 attributed, came while the engine loaded and may be its own. \textbf{Few runs.}
 Survival is five runs a cell in four scenarios and one in the step and the
@@ -1122,6 +1140,19 @@ freed, otherwise INT4; a failure at INT8 goes to INT4, and one at INT4 ends the
 run. The stall is the time from the failure to the next step reported past its
 position; in S5 the failure came during prefill, so that step is a chunk.
 
+The live runs (Table~\ref{tab:live}) prefill 16{,}384 positions and decode
+16{,}384 tokens on Qwen2.5-1.5B. When the cache reaches 16{,}384 positions, RQ1's
+driver opens the browser with 1, 5 and 10 tabs, YouTube at 2160p, the WebGL page
+and VLC with a 2160p clip, each held 60\,s with 10\,s between, and then keeps
+all of them open in one last span until the generation ends; there is no base
+and no simulator. Each engine's idle run is the same generation with nothing
+opened, run beside its first live run; a span's slowdown is one less its tokens
+a second over the idle run's over the same positions, from a clock of every
+16th decoded position. In the first static FP16 run the browser closed its
+connection during the 5-tab span, so its tabs, YouTube and the WebGL page did
+not open and that run met VLC alone; it is kept, and the ranges below are of
+the two full runs.
+
 \begin{table}[!ht]
 \caption{What a session's cache held in the survival matrix: effective bits
 averaged over time, S1--S4 pooled over five runs a cell, the share of that time
@@ -1201,6 +1232,34 @@ S1 & Prefill again & 26.5--27.8K & -- & 12.6--13.3\,s & 13.2\,s (12.6--13.4) \\
 S1 & Spill & 26.8--27.8K & 0.59--0.74\,s & 1.9--2.2\,s & 3.0\,s (2.7--3.2) \\
 S5 & Prefill again & 21.0K & -- & 8.8\,s & 9.2\,s \\
 S5 & Spill & 21.5K & 0.49\,s & 1.7\,s & 2.7\,s \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\begin{table}[!ht]
+\caption{Live runs against the real applications, three an engine
+(\texttt{live-summary} \texttt{39c22d27}): runs completed, the lowest free
+memory after the take, plans and the memory they returned, effective bits averaged
+over the run and the share of it at FP16, decode speed over the generation against the idle run's, and the
+slowdown with every application open, against the idle run over the same
+positions. Static FP16's ranges are of its two full runs; in the third, which
+met VLC alone, it kept 738\,MiB free and decoded at 28.5 tokens/s.}
+\label{tab:live}
+\centering
+\small
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{lrrr}
+\toprule
+& Static FP16 & Static INT8 & Semantic \\
+\midrule
+Completed & 3/3 & 3/3 & 3/3 \\
+Lowest free (MiB) & 66--184 & 272--516 & 528--601 \\
+Plans / returned (MiB) & 0 / -- & 0 / -- & 14--131 / 600--794 \\
+Effective bits & 16.00 & 8.63 & 7.6--9.0 \\
+At FP16 & 100\% & 0\% & 24--38\% \\
+Decode, live / idle (tokens/s) & 24.4--24.7 / 28.1 & 21.9--22.7 / 26.3 & 14.7--17.7 / 22.2 \\
+Slowdown, all open & 15--18\% & 19--22\% & 22--40\% \\
 \bottomrule
 \end{tabular}
 \end{adjustbox}

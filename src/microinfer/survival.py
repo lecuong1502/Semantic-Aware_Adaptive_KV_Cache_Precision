@@ -51,6 +51,11 @@ the generation and cutting the schedule there. A static INT4 or INT2
 engine's headroom is counted as an FP16 engine's would be, so that every
 condition faces the same bytes taken. A run's monitor is scored against
 the recorder's trace (`detection`), as RQ2 scored it (evaluation).
+
+**A live run** (#220) is the run with the real applications in the
+simulator's place (microinfer.live): started at the take, the generation
+going on as they open, closed as it ends; nothing is taken, and the
+headroom is the desktop's.
 """
 
 from __future__ import annotations
@@ -60,7 +65,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -72,6 +77,9 @@ from .engine import (COMPLETE, Ending, Engine, PlanRecord, PressureRecord, Resta
 from .footprint import MIB
 from .monitor import PressureEvent, Thresholds
 from .schedule import Schedule
+
+if TYPE_CHECKING:
+    from . import live
 
 #: How a static run that ran out ends: generate raises, it does not end.
 OUT_OF_MEMORY = "out of memory"
@@ -269,7 +277,8 @@ class Run:
     pressure_ended_seconds: float | None = None
     #: How long the simulator kept what it took, or None, to the end.
     pulse_s: float | None = None
-    #: What the simulator played: S5's step, or a scenario's schedule.
+    #: What the simulator played: S5's step, or a scenario's schedule; None
+    #: for a live run, whose applications took what they took (#220).
     schedule: Schedule | None = None
 
 
@@ -296,7 +305,8 @@ def sample(engine: Engine, state: str, position: int) -> Step:
 def run(engine: Engine, prompt: np.ndarray, new_tokens: int, *, contention_at: int,
         out: str | Path, simulator_context_bytes: int, shortfall_bytes: int | None = None,
         pulse_s: float | None = None,
-        schedule: Callable[[int], Schedule] | None = None) -> Run:
+        schedule: Callable[[int], Schedule] | None = None,
+        apps: live.Apps | None = None) -> Run:
     """Generate `new_tokens` after `prompt` with the engine's monitor on and
     plans measured, while the recorder records the device to `out`. When
     the cache first reports `contention_at` positions or more, the
@@ -306,14 +316,19 @@ def run(engine: Engine, prompt: np.ndarray, new_tokens: int, *, contention_at: i
     makes of the headroom then, before the simulator's context, until the
     generation ends. Either way the headroom is as an FP16 engine's would
     be (as_fp16), and the generation waits there until the simulator has
-    taken its first level. Every step is sampled into the run's timeline.
+    taken its first level. Or, given `apps` in their place (live.Apps,
+    #220), the real applications are started there and closed as the
+    generation ends, the generation going on as they open, and nothing is
+    taken. Every step is sampled into the run's timeline.
     A static engine that runs out raises OutOfMemory, which is caught and
     summarised; an adaptive one ends as its `ending` says."""
-    if (schedule is None) == (shortfall_bytes is None) or (
-            schedule is not None and pulse_s is not None):
-        raise ValueError("a run's contention is a shortfall, pulsed or kept, or a schedule")
+    # One contention: a shortfall, which alone may be pulsed, a schedule, or the apps.
+    given = [x is not None for x in (shortfall_bytes, schedule, apps)]
+    if sum(given) != 1 or (pulse_s is not None and shortfall_bytes is None):
+        raise ValueError("a run's contention is a shortfall, pulsed or kept, a schedule, "
+                         "or the applications")
     context = len(prompt) + new_tokens - 1
-    simulator = Simulator(out)
+    contender = apps if apps is not None else Simulator(out)
     took: dict = {}
     reached = [0]
     timeline: list[Step] = []
@@ -324,6 +339,11 @@ def run(engine: Engine, prompt: np.ndarray, new_tokens: int, *, contention_at: i
         if took or position < contention_at:
             return
         took["position"], took["headroom"] = position, nvml.memory().free
+        if apps is not None:
+            took["schedule"] = None
+            apps.start()
+            took["at_seconds"] = time.monotonic()
+            return
         headroom = as_fp16(engine.config, took["headroom"], positions=position,
                            kv_tier=engine.kv_tier)
         if schedule is None:
@@ -335,7 +355,7 @@ def run(engine: Engine, prompt: np.ndarray, new_tokens: int, *, contention_at: i
         else:
             played = schedule(headroom)
         took["schedule"] = played
-        simulator.play(played)
+        contender.play(played)
         took["at_seconds"] = time.monotonic()
 
     engine.measure_plans = True
@@ -350,12 +370,13 @@ def run(engine: Engine, prompt: np.ndarray, new_tokens: int, *, contention_at: i
         error = str(exc)
     finally:
         engine.stop_monitor()
-        simulator.close()
+        contender.close()
     if not took:
         raise RuntimeError(f"the cache never reached {contention_at} positions: no contention")
     return Run(summarise(engine.plans, ending=ending, error=error, positions_reached=reached[0]),
-               took["position"], took["headroom"], took["schedule"].points[0][1],
-               simulator.started_ns, list(engine.pressure_events), timeline,
+               took["position"], took["headroom"],
+               0 if took["schedule"] is None else took["schedule"].points[0][1],
+               contender.started_ns, list(engine.pressure_events), timeline,
                took["at_seconds"], engine.pressure_ended_seconds, pulse_s, took["schedule"])
 
 

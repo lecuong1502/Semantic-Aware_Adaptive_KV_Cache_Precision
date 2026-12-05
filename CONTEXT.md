@@ -453,6 +453,18 @@ whether a 32K generation completes, and how its engine reacts. A cell is a
 condition and a scenario; a matrix run, one of its runs, by its seed. Since
 #216 its generation prefills 16K and decodes the rest (ADR-0014).
 
+**Live run**:
+A survival run whose contention is real applications in the simulator's
+place (#220, ADR-0014's amendment): when the cache reaches the take's
+position, RQ1's driver opens the tabs, YouTube at 2160p, the WebGL page and
+VLC at 2160p, a span each, and keeps them all open to the end of the
+generation, in a last span, **all-open**. Its **idle run** is the same
+generation with nothing opened, whose decode speed over the same positions
+a live run's **slowdown** is set against, read from each run's **clock**,
+its decoded positions against seconds from the take. Live runs illustrate the survival matrix, and are pooled by none of
+its tables.
+_Avoid_: real-world run, field run, cell (a live run is of no cell)
+
 **Survival timeline**:
 Two survival runs against time, an adaptive engine's and a static one's under
 contention set alike, as the paper's figure draws them (#212, ADR-0014's

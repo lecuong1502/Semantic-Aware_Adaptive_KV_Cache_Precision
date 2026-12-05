@@ -9,6 +9,7 @@
         [--contention-at 16384] [--shortfall 256] [--score-source semantic]
         [--pulse SECONDS] [--kv-tier FP16|INT8|INT4|INT2] [--scenario S1|S2|S3|S4|S5] [--run N]
         [--pressure-chunk-seconds SECONDS] [--on-oom restart|spill]
+        [--scenario live|idle [--hold SECONDS] [--gap SECONDS]]
 
 Qwen2.5-1.5B prefills a prompt and decodes to 32K positions, its cache at
 FP16, with its pressure monitor on (microinfer.survival.run). When the cache
@@ -89,6 +90,21 @@ logs the longest time between two steps after the take:
     .venv/bin/python tools/survival_experiment.py static --on-oom restart \
         --out data/survival/restart-s5.csv.gz --issue 218
 
+With `--scenario live` (#220), the contention is the real applications in
+the simulator's place (microinfer.live): when the cache reaches
+--contention-at positions, RQ1's driver opens a browser with 1, 5 and 10
+tabs, YouTube at 2160p, the WebGL page and VLC playing a 2160p video, each
+span --hold seconds and --gap apart, and keeps them all open until the
+generation ends, when it closes them. The recorder labels each span in the
+run's trace. `--scenario idle` is the same run with nothing opened, the
+decode speed a live run's is set against. Either is one "live-survival"
+entry, logged apart from the matrix, with its clock, its decoded positions
+against seconds from the take, its spans on it, and the lowest headroom
+the recorder saw; tools/survival_matrix.py runs them with
+`--scenarios live` and `--scenarios idle`, and tools/summarise_live.py
+summarises them. The driver needs the desktop: run it in the session the
+owner is logged in to.
+
 Close every application first: what the desktop takes or gives back during
 a run moves the shortfall. A 32K run takes tens of minutes. Refuses a dirty
 tree, and an --out that exists.
@@ -107,7 +123,8 @@ import numpy as np
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
 
-from microinfer import Engine, benchlog, controller, monitor, recorder, replay  # noqa: E402
+from microinfer import Engine, benchlog, controller, live, monitor, recorder, replay  # noqa: E402
+from microinfer import scenario as rq1_scenario  # noqa: E402
 from microinfer import survival  # noqa: E402
 from microinfer import survival_matrix as matrix  # noqa: E402
 from microinfer.footprint import MIB  # noqa: E402
@@ -152,6 +169,10 @@ def main(argv: list[str]) -> int:
                              "the engine's default unless given. A large one, 1000, keeps "
                              "chunks of 512 under pressure too, as before #135, which "
                              "#214's reaction is set against")
+    parser.add_argument("--hold", type=float, default=None,
+                        help="a live run's seconds a span (#220), RQ1's by default")
+    parser.add_argument("--gap", type=float, default=None,
+                        help="a live run's seconds between spans, RQ1's by default")
     parser.add_argument("--log", type=Path, default=benchlog.DEFAULT_LOG)
     args = parser.parse_args(argv)
     if args.out.exists():
@@ -171,7 +192,15 @@ def main(argv: list[str]) -> int:
     scheduled = args.scenario in matrix.SCHEDULED
     if scheduled and (args.shortfall is not None or args.pulse is not None):
         parser.error(f"{args.scenario} plays its own schedule: --shortfall and --pulse are S5's")
-    shortfall = None if scheduled else 256.0 if args.shortfall is None else args.shortfall
+    is_live = args.scenario in (matrix.LIVE, matrix.IDLE)
+    if is_live and (args.shortfall is not None or args.pulse is not None
+                    or args.on_oom is not None):
+        parser.error("a live run's contention is the applications: --shortfall, --pulse and "
+                     "--on-oom are the simulator's runs'")
+    if args.scenario != matrix.LIVE and (args.hold is not None or args.gap is not None):
+        parser.error("--hold and --gap time a live run's spans; this run opens nothing")
+    shortfall = (None if scheduled or is_live
+                 else 256.0 if args.shortfall is None else args.shortfall)
     condition = (matrix.OFFLOADING if offloads
                  else matrix.condition_of(args.kv_tier, adaptive, args.score_source,
                                           args.on_oom))
@@ -182,8 +211,21 @@ def main(argv: list[str]) -> int:
 
     # The simulator's context is taken as it starts, after the headroom the
     # take is set from has been read: measured once, before the engine loads.
-    context_bytes = replay.simulator_context_bytes(args.out.parent)
-    if scheduled:
+    # A live run starts no simulator.
+    context_bytes = 0 if is_live else replay.simulator_context_bytes(args.out.parent)
+    timing = rq1_scenario.Timing(**{k: v for k, v in (("hold_s", args.hold),
+                                                      ("gap_s", args.gap)) if v is not None})
+    if is_live:
+        video = rq1_scenario.fetch_video() if args.scenario == matrix.LIVE else None
+        desktop = rq1_scenario.Desktop("chrome", video)
+        apps = live.Apps(args.out, desktop, args.scenario, timing)
+        live_rule = {"actions": live.actions(args.scenario),
+                     "labels": [s.label for s in apps.spans],
+                     "hold_s": timing.hold_s, "gap_s": timing.gap_s, "browser": "chrome",
+                     "video": None if video is None else video.name,
+                     "video_zip_sha256": None if video is None else rq1_scenario.VIDEO_SHA256}
+        contention = {"apps": apps}
+    elif scheduled:
         rq1 = matrix.Rq1.read(args.log)
         scenario = matrix.SCENARIOS[args.scenario]
         scenario_schedule = scenario.schedule(args.run, rq1)
@@ -216,6 +258,11 @@ def main(argv: list[str]) -> int:
     timeline = recorder.companion(args.out, ".timeline.jsonl")
     timeline.write_text("".join(json.dumps(step._asdict()) + "\n" for step in result.timeline))
     files = replay.files(args.out) + [pressure, timeline]
+    if is_live:
+        log_path = rq1_scenario.log_path(args.out)
+        log_path.write_text(json.dumps({"config": live_rule, "spans": apps.log,
+                                        "error": apps.error}, indent=1) + "\n")
+        files += [recorder.labels_path(args.out), log_path]
     context = args.prompt_positions + args.new_tokens - 1
     config = {"issue": args.issue, "engine": args.engine, "condition": condition,
               "kv_tier": args.kv_tier, "scenario": args.scenario, "run": args.run,
@@ -227,6 +274,11 @@ def main(argv: list[str]) -> int:
               "contention_at": args.contention_at, "shortfall_mib": shortfall,
               "pressure_chunk_seconds": engine.pressure_chunk_seconds if adaptive else None,
               "contention_rule": (
+                  "when the cache reaches contention_at, the real applications of RQ1's "
+                  "scenario are opened, a span each, and kept open until the generation "
+                  "ends; nothing is simulated" if args.scenario == matrix.LIVE else
+                  "the same generation with nothing opened, the idle run a live run's "
+                  "decode is set against" if is_live else
                   "when the cache reaches contention_at, the simulator takes a base that "
                   "leaves the scenario's headroom, as an FP16 engine would have it, and "
                   "plays the scenario's schedule on it until the generation ends"
@@ -237,10 +289,12 @@ def main(argv: list[str]) -> int:
                   + ("" if args.pulse is None else ", or for pulse_s, and then gives it back")),
               "scenario_rule": matrix.describe(args.scenario, args.run, rq1) if scheduled
               else None,
+              "live_rule": live_rule if is_live else None,
               "pulse_s": args.pulse,
               "upgrade_cooldown_seconds": engine.kv_upgrade_cooldown_seconds,
               "upgrade_margin_mib": controller.DEFAULT_UPGRADE_MARGIN_BYTES / MIB,
-              "simulator_context_bytes": context_bytes, "poll_s": monitor.POLL_S,
+              "simulator_context_bytes": None if is_live else context_bytes,
+              "poll_s": monitor.POLL_S,
               "thresholds": asdict(monitor.DEFAULT),
               "files": {f.name: benchlog.file_sha256(f) for f in files if f.exists()}}
     results = {**result.summary, "contention_position": result.contention_position,
@@ -270,11 +324,19 @@ def main(argv: list[str]) -> int:
                                "points": len(result.schedule.points),
                                "duration_s": result.schedule.duration_s, "played_s": played_s,
                                "cut": played_s < result.schedule.duration_s}
+    if is_live:
+        _, samples = recorder.read(args.out)
+        results["lowest_headroom_mib"] = int(samples["free_bytes"].min()) / MIB
+        results["live"] = {"clock": live.clock(result.timeline, result.took_at_seconds),
+                           "spans": apps.spans_since(result.took_at_seconds),
+                           "error": apps.error}
     if args.pulse is not None:
         results["recovery"] = survival.recovery(
             result, engine.plans, cooldown_seconds=engine.kv_upgrade_cooldown_seconds)
     # An adaptive cache ends mixed, page by page; its plans say how.
-    benchlog.append("survival" if args.pulse is None else "pulse-release",
+    kind = (matrix.LIVE_KIND if is_live
+            else "survival" if args.pulse is None else "pulse-release")
+    benchlog.append(kind,
                     model=args.model, context_length=context,
                     precision_tiers=None if adaptive else {args.kv_tier: 1.0}, config=config,
                     results=results, log=args.log)

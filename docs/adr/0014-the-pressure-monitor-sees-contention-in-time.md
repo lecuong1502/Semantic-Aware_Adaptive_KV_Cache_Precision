@@ -887,3 +887,92 @@ of those recordings is made.
     row tests false positives only, as foreseen above.
   - The footprint over natural use: 2.62 MB an hour of device trace and
     0.79 MB of processes stream, 3.4 MB in all, as estimated from RQ1's.
+
+## Amendment (#220): live runs against the real applications
+
+Every survival result uses the simulator, which takes memory but runs no
+kernel. A reviewer asks whether the engine survives the applications
+themselves. A few live runs answer it, and the rules for them are fixed
+here, before any is made.
+
+- **The contention.** When the cache reaches 16,384 positions, the
+  survival tool opens RQ1's applications for real, with RQ1's driver
+  (`microinfer.scenario`) in RQ1's order and spans:
+  - a browser with 1, 5 and 10 ordinary tabs;
+  - YouTube at 2160p;
+  - the WebGL page;
+  - VLC playing the 2160p clip.
+
+  Each span is 60 s, 10 s apart, as in RQ1. Every application then stays
+  open, in one last span, `all-open`, until the generation ends, and the
+  run closes them then. There is no base and nothing is simulated: the
+  headroom is the desktop's. Chrome is the browser, as in RQ1's main
+  pass. The video call needs a person, and RQ1 could not start it, so it
+  is left out.
+- **The generation.** The matrix's since #216: 16,384 positions
+  prefilled, the other 16,383 decoded, the applications opening as the
+  decoding begins. The take comes at the same position as in the
+  matrix, and a run decodes for minutes after the last application
+  opens.
+- **The conditions.** B1 (static FP16), B8 (static INT8) and B6
+  (adaptive, semantic), three live runs each. The engine's settings and
+  thresholds are the matrix's.
+- **The idle runs.** One per condition: the same generation with nothing
+  opened. A step slows as the cache grows, so a live run's decode speed
+  is set against the idle run's over the same positions, span by span.
+  The **slowdown** of a span is one less the ratio of the two. For B1
+  and B8 it is the applications' compute. For B6 it also includes its
+  plans and the tiers they leave.
+- **What is logged.** Each run is one `live-survival` entry, logged
+  apart from the matrix so that no survival table pools it. It records:
+  - its ending and plans, as a survival run's;
+  - the monitor's detection against the run's trace;
+  - its **clock**: decoded positions against seconds from the take,
+    every 16th position, about a second of decode, so that a plan's
+    stall stays in the span it fell in;
+  - each span's times and what it opened, and any error that stopped
+    the applications, the run going on;
+  - the lowest headroom the recorder saw.
+
+  The trace, its labels and the scenario's log are hashed with it.
+  `tools/summarise_live.py` pools each run's latest entry by condition,
+  as a `live-summary` entry.
+- **What it may and may not show.** Live runs do not repeat exactly: the
+  applications take what they take that day, and three runs bound
+  nothing. They illustrate the simulator's results and do not replace
+  them, and the paper says so. RQ1 measured the lowest headroom beside a
+  32K FP16 engine at 377 MiB with these applications open. A static FP16
+  engine may therefore survive them, and an adaptive one downgrade
+  without need. Either is reported as it comes.
+- **GPU hours.** About four. In #216's matrix a run took about 10
+  minutes for B1 and B8, and 13 to 25 for B6. The applications' compute
+  slows each run further. The idle runs add about 40 minutes.
+
+### As measured (#220)
+
+The owner ran the three idle runs and nine live runs on 2026-12-05,
+each idle run beside its condition's first live run (`live-summary`
+`39c22d27`).
+
+- **Endings.** All nine live runs completed every token: B1, B8 and B6
+  three of three. No plan failed and the monitor's thread raised nothing.
+- **One partial run.** In B1's run 0 the browser closed its connection
+  during the 5-tab span. Its other tabs, YouTube and the WebGL page did
+  not open, and the run met VLC alone. It is kept as logged; the ranges
+  below are of B1's two full runs.
+- **Headroom.** The lowest free memory after the take was 66 and 184 MiB
+  for B1, 272 to 516 for B8 and 528 to 601 for B6. B1 thus came within
+  66 MiB of the device's limit and survived: on this day the
+  applications left room for FP16, as the amendment allowed.
+- **B6's plans.** 14, 58 and 131 plans returned 600 to 794 MiB. B6 held
+  7.6 to 9.0 effective bits over the run, at FP16 24 to 38% of it. Since
+  B1 survived, these downgrades were not needed to survive here.
+- **Slowdown.** With every application open, decode ran 15 to 18%
+  slower than the idle run over the same positions for B1, 19 to 22% for
+  B8 and 22 to 40% for B6 with its plans. Over the whole generation, B1
+  decoded at 24.4 to 24.7 tokens/s against 28.1 idle, B8 at 21.9 to 22.7
+  against 26.3, and B6 at 14.7 to 17.7 against 22.2.
+- **In the paper.** A paragraph after the restart baselines, a "Live"
+  column in the matrix's table, an appendix table, and a sentence among
+  the limitations: the live runs illustrate the simulator's results and
+  do not replace them.

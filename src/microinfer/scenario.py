@@ -46,6 +46,7 @@ usable, and on the schedule of every other repeat.
 from __future__ import annotations
 
 import http.server
+import os
 import select
 import shutil
 import socketserver
@@ -53,10 +54,13 @@ import sys
 import termios
 import threading
 import time
+import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import benchlog
 from . import browser as browsers
 from .recorder import END, START, companion
 
@@ -91,6 +95,14 @@ TAB_COUNTS = (1, 5, 10)
 YOUTUBE_VIDEO = "LXb3EKWsInQ"
 #: The WebGL Aquarium: thousands of fish, rendered every frame.
 WEBGL_URL = "https://webglsamples.org/aquarium/aquarium.html"
+#: The local 4K video VLC plays: a clip from Blender's Big Buck Bunny,
+#: fetched once into data/ and checked against a pinned hash.
+VIDEO_URL = ("https://download.blender.org/demo/movies/BBB/"
+             "bbb_sunflower_2160p_30fps_normal.mp4.zip")
+VIDEO_ZIP = (Path(__file__).resolve().parents[2] / "data" / "scenario"
+             / "bbb_sunflower_2160p_30fps_normal.mp4.zip")
+VIDEO_SHA256 = "750b255c6d9fee1e2a03a6716d4f358bca56e9115bf3e06a66162fc5272ae151"
+VIDEO = VIDEO_ZIP.with_suffix("")  # the .mp4 inside
 #: How long before its end label a span's closing work begins: time for VS
 #: Code to close, or a player to be read, inside the span's own time.
 END_LEAD_S = 5.0
@@ -291,6 +303,32 @@ def log_path(trace: str | Path) -> Path:
     """Where a scenario's log is written: beside its recording, trace.csv.gz
     becoming trace.scenario.json."""
     return companion(trace, ".scenario.json")
+
+
+def _part(path: Path) -> Path:
+    return path.with_name(path.name + ".part")
+
+
+def fetch_video() -> Path:
+    """The 4K clip, fetched, checked and unpacked the first time. Each file
+    is written beside itself and renamed once whole, so an interrupted
+    fetch or unpacking leaves nothing that passes for done."""
+    if VIDEO.exists():
+        return VIDEO
+    if not VIDEO_ZIP.exists():
+        VIDEO_ZIP.parent.mkdir(parents=True, exist_ok=True)
+        print(f"fetching {VIDEO_URL} (632 MB)", flush=True)
+        urllib.request.urlretrieve(VIDEO_URL, _part(VIDEO_ZIP))
+        os.replace(_part(VIDEO_ZIP), VIDEO_ZIP)
+    digest = benchlog.file_sha256(VIDEO_ZIP)
+    if digest != VIDEO_SHA256:
+        raise SystemExit(f"{VIDEO_ZIP} has sha256 {digest}, not {VIDEO_SHA256}; "
+                         "delete it to fetch again")
+    with zipfile.ZipFile(VIDEO_ZIP) as z, z.open(VIDEO.name) as src, \
+            open(_part(VIDEO), "wb") as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+    os.replace(_part(VIDEO), VIDEO)
+    return VIDEO
 
 
 # -- the desktop ------------------------------------------------------------------------
