@@ -32,7 +32,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -270,14 +270,39 @@ def read(log: str | Path = DEFAULT_LOG) -> list[dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def verify(log: str | Path = DEFAULT_LOG) -> int:
+#: Beside a review copy's log: the redacted entries, by hash (#224).
+REDACTED = "redacted.json"
+
+
+def redacted_entries(log: str | Path = DEFAULT_LOG) -> set[str]:
+    """The hashes of the entries a review copy redacted, named in REDACTED
+    beside its log; none for the repository's own."""
+    path = Path(log).parent / REDACTED
+    return set(json.loads(path.read_text())["entries"]) if path.exists() else set()
+
+
+def write_redacted(log: str | Path, entries: list[str]) -> None:
+    """Name the entries a review copy redacted, beside its log."""
+    (Path(log).parent / REDACTED).write_text(json.dumps(
+        {"note": "entries whose identifying text was replaced with [redacted]; "
+                 "their own hashes no longer hold, their links do",
+         "entries": entries}, indent=1) + "\n")
+
+
+def verify(log: str | Path = DEFAULT_LOG, redacted: Collection[str] = ()) -> int:
     """Check every entry's own hash and its link to the one before. Returns the
     number of entries; raises LogTampered naming the first that fails,
-    counting from 1."""
+    counting from 1.
+
+    `redacted` names, by their hashes, entries whose identifying text the
+    review copy replaced (#224, tools/anonymise.py): their own hashes no
+    longer hold and are not checked, but their links are, as is every other
+    entry."""
     previous = None
     entries = read(log)
     for number, entry in enumerate(entries, start=1):
-        if hashlib.sha256(_canonical(entry)).hexdigest() != entry.get("sha256"):
+        if (entry.get("sha256") not in redacted
+                and hashlib.sha256(_canonical(entry)).hexdigest() != entry.get("sha256")):
             raise LogTampered(f"entry {number} of {log} is not what was appended: "
                               f"its content no longer matches its hash")
         if entry.get("previous") != previous:

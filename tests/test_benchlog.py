@@ -186,6 +186,27 @@ def test_entries_chain_and_an_edit_anywhere_is_found_where_it_was_made(tmp_path)
     benchlog.verify(log)
 
 
+def test_a_redacted_entry_keeps_its_place_in_the_chain_and_nothing_else_is_excused(tmp_path):
+    """The review copy redacts identifying text in a few entries (#224),
+    and names them. verify then excuses those entries' own hashes, and only
+    theirs: their links still hold, and an edit elsewhere is still found."""
+    log = tmp_path / "log.jsonl"
+    for i in range(3):
+        entry(log, results={"i": i, "path": "/home/someone/repo"})
+    rows = benchlog.read(log)
+    lines = log.read_text().splitlines()
+    lines[1] = lines[1].replace("/home/someone/repo", "/home/[redacted]/[redacted]")
+    log.write_text("\n".join(lines) + "\n")
+    with pytest.raises(benchlog.LogTampered, match="entry 2"):
+        benchlog.verify(log)
+    assert benchlog.verify(log, redacted={rows[1]["sha256"]}) == 3
+
+    lines[2] = lines[2].replace('"i": 2', '"i": 7')
+    log.write_text("\n".join(lines) + "\n")
+    with pytest.raises(benchlog.LogTampered, match="entry 3"):
+        benchlog.verify(log, redacted={rows[1]["sha256"]})
+
+
 def _append_many(log, count):
     for i in range(count):
         entry(Path(log), results={"pid": os.getpid(), "i": i})
