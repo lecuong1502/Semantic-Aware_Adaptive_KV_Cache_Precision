@@ -506,7 +506,14 @@ allocation that video memory cannot hold, so contention ends a session with an
 out-of-memory error: that is the failure studied. The experimental configuration is
 Qwen2.5-1.5B at 32K positions with its cache at FP16, which leaves about
 1.2\,GB of headroom: the range in which realistic contention decides whether a
-session survives. Llama-3.2-1B-Instruct \citep{llama3herd}, with eight key-value
+session survives. The models are of 1--2B parameters because the engine keeps
+its weights at FP16: Qwen2.5-1.5B's take 2{,}944\,MiB (\texttt{weight-allocation}
+\texttt{3a0cb9d9}), and Qwen2.5-3B's 3.09B parameters \citep{qwen2024report}
+would take 5{,}886\,MiB of the 6{,}141, leaving no room for a cache. Consumer
+tools fit 3B and 7B models on such a GPU by quantising their weights, Ollama's
+default Qwen2.5 being the 7B and its default Llama~3.2 the 3B, and offer both
+families at 1.5B and 1B as well \citep{ollama}: with weights at FP16, a model
+of 1--2B at long context is what a 6\,GiB laptop GPU runs. Llama-3.2-1B-Instruct \citep{llama3herd}, with eight key-value
 heads against two, runs a subset (Appendix~\ref{app:llama}).
 
 \subsection{RQ1: Contention on a Consumer Laptop}
@@ -971,7 +978,14 @@ kept every answer and lost 37--62\% of the decode speed.
 one laptop GPU; the thresholds are set by a rule, so another machine changes
 their values but not the method. Llama-3.2-1B ran continuation fidelity, the
 needle set, RULER at 8K and S5 once; the survival matrix, the correlation and
-the 32K results are of Qwen2.5. \textbf{Linux only.} On Windows, the NVIDIA
+the 32K results are of Qwen2.5. \textbf{Model scale.} The models are of 1--2B
+parameters, since the engine has no weight quantisation: a 3B model's FP16
+weights fill the device, and a 7B one needs 4-bit weights, which cuBLAS does
+not take, so a dequantising kernel would have to be written
+(Appendix~\ref{app:boundary}). Quantised weights make the cache weigh more, not
+less: Qwen2.5-7B's takes 1{,}792\,MiB at 32K positions at FP16, which beside
+Ollama's 4.7\,GB of its quantised weights exceeds the device. The method at that
+scale is left to future work. \textbf{Linux only.} On Windows, the NVIDIA
 driver's CUDA System Fallback Policy, on by default from driver 536.40, places an
 allocation that video memory cannot hold in shared system memory instead of
 refusing it \citep{nvidiasysmem}, so contention slows a session rather than
