@@ -31,6 +31,9 @@ tests/golden/
 data/
 report/
 
-# Identifying terms the review snapshot is searched for (tools/anonymise.py):
+# Identifying terms the review copy is searched for (tools/anonymise.py):
 # the authors' names and institution, kept off the public repository.
 .anonymity-terms
+# The review copy and its archive, as tools/anonymise.py builds them.
+supplementary/
+supplementary.zip

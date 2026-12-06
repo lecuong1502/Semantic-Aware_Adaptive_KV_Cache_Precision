@@ -23,6 +23,9 @@ anonymise = load_tool("anonymise")
 NAME = "Trần Thị Mỹ Hạnh"
 REDACTED = f"experiments/logs/{benchlog.REDACTED}"
 TERMS = anonymise.usable([NAME, "Example Institute of Technology", "mhanh42", "Ann"])
+FIRST, SECOND = "a1b2c3d4" + "0" * 32, "a1b2c3d5" + "1" * 32
+COMMITS = {FIRST: "commit-0001", SECOND: "commit-0002"}
+SCRUB = anonymise.Scrubber(TERMS, COMMITS)
 
 
 def test_a_term_is_folded_from_case_accents_and_separators():
@@ -56,7 +59,7 @@ def test_the_log_is_redacted_in_place_and_its_chain_still_verifies(tmp_path):
                         results=results, log=log)
     rows = benchlog.read(log)
     assert "\\u" in log.read_text().splitlines()[2], "the log escapes the accents"
-    changed, count = anonymise.redact_log(log, out, TERMS)
+    changed, count = anonymise.redact_log(log, out, anonymise.Scrubber(TERMS))
     assert changed == [rows[1]["sha256"], rows[2]["sha256"]] and count == 3
     original, redacted = log.read_text().splitlines(), out.read_text().splitlines()
     assert redacted[0] == original[0]
@@ -72,7 +75,7 @@ def test_the_log_is_redacted_in_place_and_its_chain_still_verifies(tmp_path):
 
 def test_two_keys_that_redaction_would_merge_are_refused():
     with pytest.raises(ValueError, match="lost"):
-        anonymise._strings({"/home/mhanh42/x": 1, "/home/Mhanh42/x": 2}, TERMS)
+        anonymise._strings({"/home/mhanh42/x": 1, "/home/Mhanh42/x": 2}, SCRUB.scrub)
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -95,16 +98,16 @@ def _repo(tmp_path: Path) -> Path:
 def test_the_review_copy_holds_the_code_and_log_redacted_and_an_anonymous_readme(tmp_path):
     repo = _repo(tmp_path)
     out = tmp_path / "review"
-    report = anonymise.build(out, TERMS, repo=repo, runs=[])
+    report = anonymise.build(out, anonymise.Scrubber(TERMS), repo=repo, runs=[])
     assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == [
         "README.md", anonymise.LOG, REDACTED, "src/a.py", "src/b.py"]
     assert (out / "src" / "a.py").read_text() == '"""Written by [redacted]."""\nx = 1\n'
-    assert report == {"files": {"src/a.py": 1}, "log_entries": 1, "log_terms": 1}
+    assert report == {"files": {"src/a.py": 1}, "log_entries": 1, "log_replaced": 1}
     assert benchlog.verify(out / anonymise.LOG,
                            redacted=benchlog.redacted_entries(out / anonymise.LOG)) == 1
-    assert anonymise.check(out, TERMS) == []
+    assert anonymise.check(out, anonymise.Scrubber(TERMS)) == []
     with pytest.raises(SystemExit, match="exists"):
-        anonymise.build(out, TERMS, repo=repo, runs=[])
+        anonymise.build(out, anonymise.Scrubber(TERMS), repo=repo, runs=[])
 
 
 def test_a_term_left_anywhere_or_a_link_in_the_readme_is_refused(tmp_path):
@@ -114,9 +117,10 @@ def test_a_term_left_anywhere_or_a_link_in_the_readme_is_refused(tmp_path):
     (out / "data" / "mhanh42-notes.txt").write_text("fine\n")
     with gzip.open(out / "data" / "trace.csv.gz", "wt") as f:
         f.write("t,free\n# recorded by Tran Thi My Hanh\n")
-    (out / "data" / "log.jsonl").write_text(json.dumps({"by": NAME}) + "\n")
-    assert anonymise.check(out, TERMS) == [
+    (out / "data" / "log.jsonl").write_text(json.dumps({"by": NAME, "at": FIRST[:8]}) + "\n")
+    assert anonymise.check(out, SCRUB) == [
         "data/log.jsonl:1: 'tran thi my hanh'",
+        "data/log.jsonl:1: commit 'a1b2c3d4'",
         "data/mhanh42-notes.txt: its path names a term",
         "data/trace.csv.gz:2: 'tran thi my hanh'",
         "README.md: a URL, 'https://'",
@@ -173,3 +177,42 @@ def test_the_repository_s_paper_prints_nothing_that_names_its_authors():
     terms = anonymise.usable(anonymise.found_terms())
     paper = (anonymise.REPO / anonymise.PAPER).read_text(encoding="utf-8")
     assert anonymise.check_paper(paper, terms) == []
+
+
+def test_a_commit_id_whole_or_abbreviated_becomes_its_pseudonym():
+    """Only an id that names one commit is replaced; a hex run that names
+    none, or two, or is longer than a commit id, is left alone."""
+    text = (f"at {FIRST}, then {SECOND[:9]}; ambiguous a1b2c3d, unknown deadbeef0, "
+            f"an entry {'a1b2c3d4' * 8}")
+    scrubbed, count = SCRUB.scrub(text)
+    assert scrubbed == ("at commit-0001, then commit-0002; ambiguous a1b2c3d, unknown "
+                        f"deadbeef0, an entry {'a1b2c3d4' * 8}")
+    assert count == 2
+
+
+def test_the_log_s_commits_become_pseudonyms_and_its_chain_still_verifies(tmp_path):
+    log, out = tmp_path / "log.jsonl", tmp_path / "out.jsonl"
+    for results in ({"i": 0}, {"commits": [FIRST[:8], SECOND]}):
+        benchlog.append("test", model=None, context_length=None, precision_tiers=None,
+                        results=results, log=log)
+    rows = benchlog.read(log)
+    changed, count = anonymise.redact_log(log, out, SCRUB)
+    assert changed == [rows[1]["sha256"]] and count == 2
+    assert benchlog.read(out)[1]["results"] == {"commits": ["commit-0001", "commit-0002"]}
+    assert benchlog.verify(out, redacted=set(changed)) == 2
+
+
+def test_the_pseudonyms_number_the_repository_s_commits_from_the_first(tmp_path):
+    repo = _repo(tmp_path)
+    for message in ("one", "two"):
+        subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q",
+                        "--allow-empty", "-m", message], cwd=repo, check=True)
+    names = anonymise.commit_names(repo)
+    first = subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=repo,
+                           capture_output=True, text=True).stdout.strip()
+    assert len(names) == 2 and names[first] == "commit-0001"
+
+
+def test_the_paper_naming_a_commit_is_refused():
+    assert anonymise.check_paper(f"Run at {FIRST[:8]}.", [], COMMITS) == [
+        "paper line 1: commit 'a1b2c3d4'"]

@@ -4,8 +4,8 @@
     .venv/bin/python tools/anonymise.py OUT [--term TEXT ...] [--zip]
 
 The repository is public under its owner's account and names its work, so
-reviewers get a copy instead, uploaded by the owner to an anonymising
-host. This builds it in OUT, a new folder:
+reviewers get a copy instead, submitted as the paper's supplementary
+material. This builds it in OUT, a new folder:
 
 - the code (src/, tools/, tests/, studies/, the build files), as tracked;
 - the benchmark log, experiments/logs/benchmark.jsonl;
@@ -26,16 +26,19 @@ The paper is checked first, as the submission prints it, without its
 comments, author block and acknowledgements: for a term, a link to a code
 host, or an issue number. Any of them stops the build.
 
-Every occurrence in a text file is replaced with [redacted], and listed. In
-the log, an entry's strings are redacted in place, keeping its recorded
-hashes; the entries changed are named in experiments/logs/redacted.json, so
-that benchlog.verify excuses their own hashes and checks everything else.
-A run's file is never changed, since its hash is in the log: one holding a
-term stops the build. Finally every file of OUT, its path, and what a .gz
-holds, is searched for every term; the build fails, naming each, if any is
-left. The README is also checked for URLs and issue numbers.
-
-The log's git commits are kept: they are how its entries name their code.
+Every occurrence in a text file is replaced with [redacted], and listed.
+The repository's commit ids go too, since a public commit can be searched for
+by its id: each, whole or abbreviated, becomes a pseudonym, commit-0001 for
+the first commit onwards, the same id always the same pseudonym, so that two
+entries can still be seen to name the same code. In the log, an entry's
+strings are so rewritten in place, keeping its recorded hashes; the entries
+changed, nearly all since each names its commit, are named in
+experiments/logs/redacted.json, so that benchlog.verify excuses their own
+hashes and checks their links. A run's file is never changed, since its hash
+is in the log: one holding a term or a commit id stops the build. Finally
+every file of OUT, its path, and what a .gz holds, is searched for every term
+and commit id; the build fails, naming each, if any is left. The README is
+also checked for URLs and issue numbers.
 """
 
 from __future__ import annotations
@@ -89,9 +92,13 @@ them, are removed.
   GPU at the time. Entries are hash-chained: each holds the SHA-256 of its own
   content and of the entry before it. The paper names entries by the start of
   their hash.
-- `experiments/logs/redacted.json`: the few entries whose identifying text
-  (a local path, a name in a prompt) was replaced with `[redacted]`. Their own
-  hashes no longer hold; their place in the chain still does.
+- `experiments/logs/redacted.json`: the entries whose identifying text was
+  replaced. A local path or a name in a prompt became `[redacted]`, and every
+  commit id a pseudonym, `commit-0001` for the first commit onwards, the same
+  id always the same pseudonym. Since nearly every entry names the commit of
+  its code, nearly all are listed. Their own hashes no longer hold; their
+  place in the chain still does. The unredacted log, in which every entry's
+  hash holds, is to be released with the paper.
 - `data/survival/`: the recorder traces and engine timelines of the survival
   experiment's runs, which the log names by SHA-256.
 
@@ -162,7 +169,9 @@ def usable(terms: Iterable[str]) -> list[str]:
 
 
 def pattern(terms: list[str]) -> re.Pattern:
-    """Matches any term in folded text, as whole words."""
+    """Matches any term in folded text, as whole words; with none, nothing."""
+    if not terms:
+        return re.compile(r"(?!)")
     alternatives = "|".join(re.escape(t).replace(r"\ ", " +") for t in terms)
     return re.compile(rf"(?<![a-z0-9])(?:{alternatives})(?![a-z0-9])")
 
@@ -200,21 +209,73 @@ def redact(text: str, terms: list[str]) -> tuple[str, int]:
     return "".join(out), len(spans)
 
 
-def _strings(value, terms: list[str]):
-    """A JSON value with its strings, keys included, redacted; and how many."""
+#: A run of hex digits as long as a commit id, abbreviated or whole.
+_HEX = re.compile(r"(?<![0-9A-Fa-f])[0-9a-f]{7,40}(?![0-9A-Fa-f])")
+
+
+def commit_names(repo: Path = REPO) -> dict[str, str]:
+    """Each commit of the repository, by id, and its pseudonym, numbered from
+    the first."""
+    ids = _git("rev-list", "--reverse", "--all", cwd=repo).split()
+    return {sha: f"commit-{n:04d}" for n, sha in enumerate(ids, start=1)}
+
+
+class Scrubber:
+    """What identifies the authors, and what it becomes: each term
+    [redacted], each of the repository's commit ids its pseudonym."""
+
+    def __init__(self, terms: list[str], commits: dict[str, str] | None = None):
+        self.terms = terms
+        self.matcher = pattern(terms)
+        self.commits = commits or {}
+        self._by_prefix: dict[str, list[str]] = {}
+        for sha in self.commits:
+            self._by_prefix.setdefault(sha[:7], []).append(sha)
+
+    def commit(self, hex_run: str) -> str | None:
+        """The pseudonym of the one commit `hex_run` abbreviates, if one does."""
+        shas = [s for s in self._by_prefix.get(hex_run[:7], []) if s.startswith(hex_run)]
+        return self.commits[shas[0]] if len(shas) == 1 else None
+
+    def commits_in(self, text: str) -> list[str]:
+        return [m.group(0) for m in _HEX.finditer(text) if self.commit(m.group(0))]
+
+    def names_a_term(self, text: str) -> re.Match | None:
+        return self.matcher.search(fold(text))
+
+    def scrub(self, text: str, terms: bool = True) -> tuple[str, int]:
+        """`text` with its terms, unless `terms` is False, and its commit ids
+        replaced; and how many were."""
+        count = 0
+        if terms:
+            text, count = redact(text, self.terms)
+        replaced = 0
+
+        def name(m: re.Match) -> str:
+            nonlocal replaced
+            pseudonym = self.commit(m.group(0))
+            replaced += pseudonym is not None
+            return pseudonym or m.group(0)
+
+        return _HEX.sub(name, text), count + replaced
+
+
+def _strings(value, scrub):
+    """A JSON value with its strings, keys included, passed through `scrub`;
+    and how many replacements it made."""
     if isinstance(value, str):
-        return redact(value, terms)
+        return scrub(value)
     if isinstance(value, list):
-        done = [_strings(v, terms) for v in value]
+        done = [_strings(v, scrub) for v in value]
         return [v for v, _ in done], sum(n for _, n in done)
     if isinstance(value, dict):
         out, count = {}, 0
         for k, v in value.items():
-            key, a = redact(k, terms)
+            key, a = scrub(k)
             if key in out:
                 raise ValueError(f"two keys would both be {key!r} once redacted; "
                                  "one value would be lost")
-            val, b = _strings(v, terms)
+            val, b = _strings(v, scrub)
             out[key] = val
             count += a + b
         return out, count
@@ -230,22 +291,25 @@ def unescaped(line: str) -> str:
         return line
 
 
-def redact_log(source: Path, target: Path, terms: list[str]) -> tuple[list[str], int]:
-    """Copy the log, an entry with a term rewritten with its strings
-    redacted and its recorded hashes kept. Returns the hashes of the entries
-    changed and how many terms went."""
+def redact_log(source: Path, target: Path, scrubber: Scrubber) -> tuple[list[str], int]:
+    """Copy the log, an entry with a term or a commit id rewritten with its
+    strings scrubbed and its recorded hashes kept. Returns the hashes of the
+    entries changed and how many replacements were made."""
     changed, total = [], 0
     with open(source, encoding="utf-8") as f, open(target, "w", encoding="utf-8") as out:
         for line in f:
             if not line.strip():
                 out.write(line)
                 continue
-            if not pattern(terms).search(fold(unescaped(line))):
+            seen = unescaped(line)
+            terms = scrubber.names_a_term(seen) is not None
+            if not terms and not scrubber.commits_in(seen):
                 out.write(line)
                 continue
             entry = json.loads(line)
             redacted, count = _strings(
-                {k: v for k, v in entry.items() if k not in ("sha256", "previous")}, terms)
+                {k: v for k, v in entry.items() if k not in ("sha256", "previous")},
+                lambda text: scrubber.scrub(text, terms))
             redacted["previous"], redacted["sha256"] = entry["previous"], entry["sha256"]
             out.write(json.dumps(redacted, ensure_ascii=False) + "\n")
             changed.append(entry["sha256"])
@@ -283,22 +347,23 @@ def text_of(path: Path) -> str | None:
         return None
 
 
-def check(out: Path, terms: list[str]) -> list[str]:
-    """Every term left in OUT, by file and line; and a README naming a URL or
-    an issue."""
+def check(out: Path, scrubber: Scrubber) -> list[str]:
+    """Every term and commit id left in OUT, by file and line; and a README
+    naming a URL or an issue."""
     found = []
-    matcher = pattern(terms)
     for path in sorted(p for p in out.rglob("*") if p.is_file()):
         rel = path.relative_to(out).as_posix()
-        if matcher.search(fold(rel)):
+        if scrubber.names_a_term(rel):
             found.append(f"{rel}: its path names a term")
         text = text_of(path)
         if text is None:
             continue
         for number, line in enumerate(text.splitlines(), start=1):
-            m = matcher.search(fold(unescaped(line)))
+            seen = unescaped(line)
+            m = scrubber.names_a_term(seen)
             if m:
                 found.append(f"{rel}:{number}: '{m.group(0)}'")
+            found += [f"{rel}:{number}: commit '{c}'" for c in scrubber.commits_in(seen)]
     readme = (out / "README.md").read_text(encoding="utf-8")
     found += [f"README.md: a URL, '{m.group(0)}'" for m in _URL.finditer(readme)]
     found += [f"README.md: an issue number, '{m.group(0)}'" for m in _ISSUE.finditer(readme)]
@@ -321,21 +386,23 @@ _PUBLIC = re.compile(r"github\.com|gitlab\.com|huggingface\.co/(?!datasets/|Qwen
                      r"|(?<![\w&])\\?#\d+", re.I)
 
 
-def check_paper(tex: str, terms: list[str]) -> list[str]:
+def check_paper(tex: str, terms: list[str], commits: dict[str, str] | None = None) -> list[str]:
     """What the submission would print that names its authors: a term, a link
-    to a code host, or an issue number; by line."""
+    to a code host, an issue number, or one of the repository's commit ids;
+    by line."""
+    scrubber = Scrubber(terms, commits)
     for unprinted in _UNPRINTED:
         tex = unprinted.sub(lambda m: "\n" * m.group(0).count("\n"), tex)
     found = []
-    matcher = pattern(terms)
     for number, line in enumerate(tex.splitlines(), start=1):
-        term = matcher.search(fold(line))
+        term = scrubber.names_a_term(line)
         for m in ([term] if term else []) + list(_PUBLIC.finditer(line)):
             found.append(f"paper line {number}: '{m.group(0)}'")
+        found += [f"paper line {number}: commit '{c}'" for c in scrubber.commits_in(line)]
     return found
 
 
-def build(out: Path, terms: list[str], repo: Path = REPO,
+def build(out: Path, scrubber: Scrubber, repo: Path = REPO,
           runs: list[tuple[dict, str]] | None = None) -> dict:
     """Build the review copy in `out`, which must not exist yet, and check it.
     `runs` are the run files to copy, by default those the paper's tables
@@ -343,20 +410,20 @@ def build(out: Path, terms: list[str], repo: Path = REPO,
     if out.exists():
         raise SystemExit(f"{out} exists; give a new folder")
     out.mkdir(parents=True)
-    report: dict = {"files": {}, "log_entries": 0, "log_terms": 0}
+    report: dict = {"files": {}, "log_entries": 0, "log_replaced": 0}
     for rel in tracked(repo):
         source, target = repo / rel, out / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         if rel == LOG:
-            changed, count = redact_log(source, target, terms)
+            changed, count = redact_log(source, target, scrubber)
             benchlog.write_redacted(target, changed)
-            report["log_entries"], report["log_terms"] = len(changed), count
+            report["log_entries"], report["log_replaced"] = len(changed), count
             continue
         text = text_of(source) if source.suffix != ".gz" else None
         if text is None:
             shutil.copy2(source, target)
             continue
-        redacted, count = redact(text, terms)
+        redacted, count = scrubber.scrub(text)
         target.write_text(redacted, encoding="utf-8")
         if count:
             report["files"][rel] = count
@@ -366,7 +433,7 @@ def build(out: Path, terms: list[str], repo: Path = REPO,
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(log.file(entry, name), target)  # checked against the log
     (out / "README.md").write_text(README, encoding="utf-8")
-    left = check(out, terms)
+    left = check(out, scrubber)
     if left:
         raise SystemExit("identifying text is left in the review copy:\n  " + "\n  ".join(left))
     return report
@@ -383,15 +450,17 @@ def main(argv: list[str]) -> int:
     if not (REPO / TERMS_FILE).exists():
         print(f"note: no {TERMS_FILE}; only the names git and the machine give are searched "
               "for. Put the authors' full names, emails and institution in it, one a line.")
-    left = check_paper((REPO / PAPER).read_text(encoding="utf-8"), terms)
+    left = check_paper((REPO / PAPER).read_text(encoding="utf-8"), terms, commit_names())
     if left:
         raise SystemExit("the paper would print identifying text:\n  " + "\n  ".join(left))
-    report = build(args.out, terms)
-    print(f"{len(terms)} terms searched for, none in the paper as printed, "
-          f"none left in {args.out}")
-    print(f"log: {report['log_entries']} entries redacted, {report['log_terms']} terms")
+    scrubber = Scrubber(terms, commit_names())
+    report = build(args.out, scrubber)
+    print(f"{len(terms)} terms and {len(scrubber.commits)} commit ids searched for, "
+          f"none in the paper as printed, none left in {args.out}")
+    print(f"log: {report['log_entries']} entries rewritten, "
+          f"{report['log_replaced']} replacements")
     for rel, count in sorted(report["files"].items()):
-        print(f"redacted {count} in {rel}")
+        print(f"replaced {count} in {rel}")
     if args.zip:
         archive = shutil.make_archive(str(args.out), "zip", args.out)
         print(f"wrote {archive}")
