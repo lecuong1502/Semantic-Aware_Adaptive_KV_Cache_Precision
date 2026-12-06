@@ -770,6 +770,16 @@ intervals, the semantic source paired against uniform and random, and
 against zipcache where it was run, and the closing question's answer. Every other comparison in it is descriptive.
 _Avoid_: report, results table (it is a log entry the tables are printed from)
 
+**Review copy** / **Redacted entry**:
+What double-blind reviewers get instead of the public repository (#224): the
+code, the benchmark log and the survival runs' files the paper's tables read,
+with an anonymous README, built and checked by `tools/anonymise.py`. Text that
+would identify the authors, such as a local path or a name in a prompt, is
+replaced with `[redacted]`; a log entry so changed is a **redacted entry**. It
+keeps its recorded hashes but no longer matches its own, and the copy names it,
+so that `benchlog.verify` checks the chain around it.
+_Avoid_: snapshot (a conversation's cache copied to the host), release
+
 **32K subset**:
 Ten needle samples, one a depth, of haystacks of about 32K tokens, run
 question-blind under FP16 and both sources at 80%, unscreened (#156). Its

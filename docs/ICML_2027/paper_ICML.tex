@@ -1,6 +1,6 @@
 %%%%%%%% ICML 2027 SUBMISSION %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-% The paper: MicroInfer and semantic-aware adaptive KV cache precision, in the
+% The paper: MicroInfer and attention-guided adaptive KV cache precision, in the
 % ICML 2027 format (icml2027.sty and icml2027.bst, from the official style
 % package at icml.cc; example_paper.pdf is its instructions). Every figure
 % quoted must come from experiments/logs/benchmark.jsonl; entries are cited by
@@ -535,7 +535,7 @@ Action & Spikes & Median (MiB) & Largest (MiB) \\
 Browser, 10 tabs & 7 & 220 & 284 \\
 Browser, 1 tab & 6 & 150 & 167 \\
 VLC, 2160p video & 6 & 526 & 567 \\
-YouTube, 1080p / 2160p & 5 / 5 & 101 / 181 & 292 / 196 \\
+YouTube, 1080p / 2160p & 5 / 5 & 101 / 181 & 292 / 197 \\
 VS Code & 5 & 91 & 94 \\
 Engine prefill & 5 & 182 & 182 \\
 WebGL page & 4 & 100 & 138 \\
@@ -638,7 +638,7 @@ prompt, 30{,}720 positions and 2{,}048 decoded against 32{,}704 and 64
 
 \paragraph{Reacting during prefill.} The engine reacts within a quarter of a
 second even during prefill, where the take came. The monitor reported it after 86\,ms, and every pressure event waited at most 196\,ms for
-the chunk in progress and was planned 154\,ms after it at the median
+the chunk in progress, those after the first 0.16\,s at the median
 (Table~\ref{tab:prefill}); before prefill ran on the tensor cores, a chunk took
 11 to 16\,s (Appendix~\ref{app:survival}).
 
@@ -795,7 +795,7 @@ Static INT8 & 8.63 & 50 & 50 & 50 & 99.8 & $<$0.001 \\
 Static INT4 & 4.63 & 50 & 50 & 50 & 96.7 & 0.005 \\
 Static INT2 & 2.63 & 41 & 38 & 47 & 80.8 & 0.190 \\
 Uniform & 3.40 & 49 & 47 & 45 & 86.3 & 0.101 \\
-Random & 3.40 & 50 & 48 & 47 & 87.6 & 0.083 \\
+Random & 3.40 & 50 & 48 & 47 & 87.5 & 0.083 \\
 Attention & 3.40 & 48 & 50 & 48 & 93.6 & 0.028 \\
 ZipCache & 3.40 & 48 & 49 & 49 & 92.7 & 0.035 \\
 Eviction & 3.40 & 16 & 11 & 16 & -- & -- \\
@@ -1023,6 +1023,17 @@ them.
 % =====================================================================
 % Unnumbered statements, outside the page limit, before the references.
 
+\section*{Software and Data}
+
+% TODO(owner): replace XXXX with the review copy's anonymous link once uploaded
+% (tools/anonymise.py builds it). The submission names no other repository.
+The engine's code, the benchmark log with every entry this paper cites, the
+survival experiment's recorded traces, and the tools that ran and summarised
+every experiment are available, anonymised for review, at
+\url{https://anonymous.4open.science/r/XXXX}. One command,
+\texttt{tools/paper\_tables.py}, verifies the log's hash chain and regenerates
+every table of this paper from it, with no GPU or model weights.
+
 \ificmlshowauthors
 \section*{Acknowledgements}
 
@@ -1248,9 +1259,9 @@ position; in S5 the failure came during prefill, so that step is a chunk.
 
 Prefill on the tensor cores changed the reaction during prefill
 (Table~\ref{tab:prefill}). Before it, and before split-key decode, events
-during prefill waited for a chunk of 512 that took 11 to 16\,s, 13.2\,s at the
-median, and sizing chunks by time to about 0.8\,s brought later events to
-0.86\,s at the cost of 2.4 times the prefill. A chunk of 512 now takes 0.19,
+during prefill waited for a chunk of 512 that took 11 to 16\,s, those after
+the episode's first 13.5\,s at the median, and sizing chunks by time to about 0.8\,s brought later events to
+0.85\,s at the cost of 2.4 times the prefill. A chunk of 512 now takes 0.19,
 0.27 and 0.40\,s after 8K, 16K and 30K positions at FP16, against 1.8, 3.3 and
 5.7\,s by the kernel before in the same build, and at most 0.44\,s at any tier.
 That is under the 0.8\,s chunks are sized to, so sizing changes nothing: with
@@ -1340,7 +1351,7 @@ Lowest free after the take (MiB) & 33 & 30 & 161 \\
 Plans / pages moved & 0 / 0 & 34 / 85{,}596 & 44 / 28{,}532 \\
 Returned / seen by the driver (MiB) & -- & 748 / 748 & 890 / 890 \\
 Plans matching the driver to a granule & -- & 33 of 33 & 44 of 44 \\
-Decode at the end (tokens/s) & -- & 21.6 & 6.0 \\
+Decode at the end (tokens/s) & -- & 21.7 & 6.0 \\
 From the take to the end & 2.6\,s & 14.8\,s & 44.5\,s \\
 \bottomrule
 \end{tabular}
@@ -1401,8 +1412,9 @@ Slowdown, all open & 15--18\% & 19--22\% & 22--40\% \\
 \end{table}
 
 \begin{table}[!ht]
-\caption{From a pressure event to its plan in the survival experiment, chunks
-sized under pressure by a fixed and a per-position part and kept at 512
+\caption{From a pressure event to the step at which the engine took it up, in
+the survival experiment: the episode's first event, and the later ones while
+prefilling, from each run's logged pressure events; chunks sized under pressure by a fixed and a per-position part and kept at 512
 positions (\texttt{ad920f4f}, \texttt{62abaf82}); before, on the engine before
 split-key decode and prefill on the tensor cores, at chunks of 512 and so sized
 (\texttt{1fdbeebd} and \texttt{04b95e3f}). A chunk now takes under the 0.8\,s it is
@@ -1416,9 +1428,9 @@ sized to, and the two are alike.}
 & \multicolumn{2}{c}{Now} & \multicolumn{2}{c}{Before} \\
 & Sized & 512 & Sized & 512 \\
 \midrule
-First event of the episode & 0.21\,s & 0.17\,s & 11.1\,s & 11.1\,s \\
-Later events, median & 0.15\,s & 0.16\,s & 0.86\,s & 13.2\,s \\
-Later events within 1\,s & 8 of 8 & 7 of 7 & 3 of 5 & 0 \\
+First event of the episode & 0.20\,s & 0.16\,s & 11.2\,s & 11.1\,s \\
+Later events, median & 0.16\,s & 0.15\,s & 0.85\,s & 13.5\,s \\
+Later events within 1\,s & 7 of 7 & 6 of 6 & 3 of 5 & 0 of 12 \\
 From the take to the end & 14.8\,s & 14.8\,s & 1588\,s & 668\,s \\
 \bottomrule
 \end{tabular}
