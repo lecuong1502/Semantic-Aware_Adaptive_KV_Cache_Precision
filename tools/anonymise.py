@@ -7,7 +7,8 @@ The repository is public under its owner's account and names its work, so
 reviewers get a copy instead, submitted as the paper's supplementary
 material. This builds it in OUT, a new folder:
 
-- the code (src/, tools/, tests/, studies/, the build files), as tracked;
+- the code (src/, tools/, tests/, studies/, the build files), as tracked,
+  without the licence, which ICML asks to be removed;
 - the benchmark log, experiments/logs/benchmark.jsonl;
 - the survival runs' files that two of the paper's tables read beside the
   log (microinfer.paper_tables), byte for byte, at data/survival/;
@@ -61,8 +62,12 @@ sys.path.insert(0, str(REPO / "src"))
 from microinfer import benchlog, paper_tables  # noqa: E402
 
 #: What the review copy takes from the tracked files: these folders and files.
+#: Not the licence: ICML asks that "author names and licenses should be
+#: removed" from submitted code.
 INCLUDE = ("src/", "tools/", "tests/", "studies/", "CMakeLists.txt", "pyproject.toml",
-           "requirements.txt", "LICENSE", "experiments/logs/benchmark.jsonl")
+           "requirements.txt", "experiments/logs/benchmark.jsonl")
+#: The package metadata's line naming the licence file, which is left out.
+_LICENCE_LINE = re.compile(r"^license\s*=.*\n", re.M)
 LOG = "experiments/logs/benchmark.jsonl"
 TERMS_FILE = ".anonymity-terms"
 MARK = "[redacted]"
@@ -424,6 +429,8 @@ def build(out: Path, scrubber: Scrubber, repo: Path = REPO,
             shutil.copy2(source, target)
             continue
         redacted, count = scrubber.scrub(text)
+        if rel == "pyproject.toml":
+            redacted = _LICENCE_LINE.sub("", redacted)
         target.write_text(redacted, encoding="utf-8")
         if count:
             report["files"][rel] = count
