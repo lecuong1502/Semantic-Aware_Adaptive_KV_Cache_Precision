@@ -4,7 +4,7 @@
     .venv/bin/python tools/figure_continuation.py [--out docs/ICML_2027/figures/continuation.pdf]
 
 Each WikiText-2 passage's mean KL from FP16 at 80% of the bytes reclaimed,
-semantic allocation's against uniform's, from the latest
+attention-guided (semantic) allocation's against uniform's, from the latest
 "continuation-summary" entry of Qwen2.5-1.5B with both and the runs it
 pooled. Reads only the benchmark log. Needs matplotlib (pyproject's
 `figures` extra).
@@ -38,7 +38,7 @@ def draw(entries: list[dict]):
         axes.set(xscale="log", yscale="log", xlim=(0.8 * points.x.min(), 1.15 * points.x.max()),
                  ylim=(0.7 * low, 1.5 * high),
                  xlabel="KL from FP16, uniform allocation",
-                 ylabel="KL from FP16,\nsemantic allocation")
+                 ylabel="KL from FP16,\nattention-guided allocation")
         ticks = [t for t in (0.05, 0.1, 0.2) if axes.get_xlim()[0] <= t <= axes.get_xlim()[1]]
         axes.set_xticks(ticks, [f"{t:g}" for t in ticks])
         axes.set_xticks([], minor=True)

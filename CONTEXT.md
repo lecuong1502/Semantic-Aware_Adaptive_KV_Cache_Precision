@@ -220,7 +220,9 @@ scores (semantic), or one of three baselines that stand in for them,
 uniform (RQ3's main baseline, every page alike, a partial step spread
 across positions), random (a seeded control) and zipcache (normalised
 attention, #210, a controlled plan's only). Every source plans to the same
-byte target (#104). Only semantic scores are importance scores.
+byte target (#104). Only semantic scores are importance scores. The paper
+calls the semantic source *attention-guided*, and "Attention" in its tables
+(#223); the code, the logs and the thesis keep semantic.
 _Avoid_: policy (a source changes the scores, not the planner), scorer
 
 **Normalised attention** (of a page):
