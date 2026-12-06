@@ -267,7 +267,7 @@ Changes made:
 | fineserve | pinned to arXiv:2509.06261**v2**: v3 (17 Nov 2026) replaced the paper with a different one, "JigSLO", so the bare id no longer leads to FineServe; no venue found | arxiv.org/abs/2509.06261v2 |
 | morphserve | MLSys 2026 confirmed; vol. 8, 1056–1075; note dropped | proceedings.mlsys.org |
 | mirage | published as "Elastic Memory Remapping for Multi-tenant LLM Serving", ACM SIGOPS Operating Systems Review 60(1):41–49 (2026), same seven authors, abstract presents Oneiros | Crossref deposit of 10.1145/3830422.3830427 (ACM refused) |
-| ellm | DAC 2026 confirmed, pages 1–7; author list as published (adds Li, Zhu, Zhou; drops Shao, Wang, Yuan; Xiong before Zhang) | Crossref deposit of 10.1145/3770743.3804144 (ACM refused) |
+| ellm | DAC 2026 confirmed, article 375, pages 375:1–375:7; author list as published (adds Li, Zhu, Zhou; drops Shao, Wang, Yuan; Xiong before Zhang) | Crossref deposit of 10.1145/3770743.3804144 (ACM refused); the same 14 authors in the same order, and the article number, in the dblp record `conf/dac/XuXZGLZHWLZGLZZ26` the owner downloaded |
 | he2024zipcache | arXiv replaced by NeurIPS 2024, vol. 37, 68287–68307 | papers.nips.cc |
 | tao2025cocktail | DATE 2025 confirmed, pages 1–7; note dropped | Crossref deposit of 10.23919/DATE64628.2025.10992912 |
 | hsieh2024ruler | COLM 2024 confirmed; booktitle "(COLM)" | colmweb.org/2024 |
@@ -282,9 +282,9 @@ Ollama, NVIDIA's) are not papers and were not checked here.
 
 ## Open, for the owner
 
-- **Read from Crossref, not the publisher's page:** eLLM's published author list,
-  RoFormer's journal author order and name forms, and the Oneiros article in
-  SIGOPS OSR. Whether
+- **Read from Crossref, not the publisher's page:** RoFormer's journal author
+  order and name forms, and the Oneiros article in SIGOPS OSR. (eLLM's author
+  list is settled: dblp's record agrees with Crossref.) Whether
   OSR's article was peer reviewed like a conference paper is not known; the bib
   cites it as the published version. A look at dl.acm.org and ScienceDirect in a
   browser would settle all three.
