@@ -245,7 +245,7 @@ Changes made:
 | Key | Change | Source |
 |---|---|---|
 | vaswani2017attention | pages 5998–6008 | papers.nips.cc metadata |
-| su2021roformer | journal version: Neurocomputing 568, 127063 (2024); author order and name forms as deposited (Murtadha Ahmed second, "Wen Bo"), which differ from arXiv's ("Ahmed Murtadha" fourth, "Bo Wen") | Crossref deposit of 10.1016/j.neucom.2023.127063 (ScienceDirect refused) |
+| su2021roformer | journal version: Neurocomputing 568, 127063 (2024); author order and name forms as deposited (Murtadha Ahmed second, "Wen Bo"), which differ from arXiv's ("Ahmed Murtadha" fourth, "Bo Wen") | Crossref deposit of 10.1016/j.neucom.2023.127063 (ScienceDirect refused the fetch); the order and name forms confirmed by the owner from the article page |
 | ainslie2023gqa | pages 4895–4901 | aclanthology.org/2023.emnlp-main.298 |
 | dao2022flashattention | vol. 35, 16344–16359 | papers.nips.cc |
 | kwon2023pagedattention | pages 611–626 | Crossref deposit of 10.1145/3600006.3613165 (ACM refused) |
@@ -282,9 +282,9 @@ Ollama, NVIDIA's) are not papers and were not checked here.
 
 ## Open, for the owner
 
-- **Read from Crossref, not the publisher's page:** RoFormer's journal author
-  order and name forms, and the Oneiros article in SIGOPS OSR. (eLLM's author
-  list is settled: dblp's record agrees with Crossref.) Whether
+- **Read from Crossref, not the publisher's page:** the Oneiros article in SIGOPS
+  OSR. (eLLM's author list is settled, dblp's record agreeing with Crossref, and
+  RoFormer's, the owner having read it on the article page.) Whether
   OSR's article was peer reviewed like a conference paper is not known; the bib
   cites it as the published version. A look at dl.acm.org and ScienceDirect in a
   browser would settle all three.
