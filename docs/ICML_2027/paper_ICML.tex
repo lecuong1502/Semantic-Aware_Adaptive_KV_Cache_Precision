@@ -118,7 +118,10 @@ memory isolation between the processes that share it: video memory goes to
 whoever asks first, and no process is told when another takes more. A session
 that fits comfortably can then fail outright when a browser tab starts playing
 video. The failure is not degradation but termination: the session ends and its
-cached context is lost. On the 6\,GiB laptop GPU used here, everyday
+cached context is lost. That failure is Linux's, where the driver refuses an
+allocation that video memory cannot hold, and it is the one we study; on
+Windows the driver can instead place it in system memory, slowing a session
+rather than ending it (Section~\ref{sec:limitations}). On the 6\,GiB laptop GPU used here, everyday
 applications take hundreds of MiB and mostly keep them, which brings a long
 session to within a few hundred MiB of that failure (Section~\ref{sec:rq1}).
 
@@ -434,7 +437,9 @@ benchmark log whose entries name the code that produced them.
 All measurements are on one laptop with an NVIDIA RTX 4050 Laptop GPU (6\,GiB,
 6141\,MiB reported by driver 580.178.04), an Intel Core i7-13650HX and
 23.2\,GiB of host memory, under Linux 6.14 with CUDA 12.9 and a GNOME desktop
-whose processes share the GPU throughout. The experimental configuration is
+whose processes share the GPU throughout. Under Linux the driver refuses an
+allocation that video memory cannot hold, so contention ends a session with an
+out-of-memory error: that is the failure studied. The experimental configuration is
 Qwen2.5-1.5B at 32K positions with its cache at FP16, which leaves about
 1.2\,GB of headroom: the range in which realistic contention decides whether a
 session survives. Llama-3.2-1B-Instruct \citep{llama3herd}, with eight key-value
@@ -981,6 +986,14 @@ one laptop GPU; the thresholds are set by a rule, so another machine changes the
 values but not the method. Llama-3.2-1B, with eight key-value heads, ran continuation
 fidelity, the needle set, RULER at 8K and S5 once; the survival matrix, the
 correlation and the 32K results are of Qwen2.5 with two.
+\textbf{Linux only.} On Windows, the NVIDIA driver's CUDA System Fallback
+Policy, on by default from driver 536.40, places an allocation that video memory
+cannot hold in shared system memory instead of refusing it \citep{nvidiasysmem},
+so contention slows a session rather than ending it; the release notes of driver
+546.01 list a significant Stable Diffusion slowdown after a driver update and give
+that article as the workaround \citep{nvidia54601}. There the question is how
+much slower a session runs, a cost an engine that keeps its cache within video
+memory may avoid; we leave it to future work and do not measure it.
 \textbf{Simulated contention.} RQ2 uses a simulator that takes memory but no
 compute, isolating the variable studied; replays reproduce their originals to
 within tens of MiB. Nine live runs against the real applications, three an
