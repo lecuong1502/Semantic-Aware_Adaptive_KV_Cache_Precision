@@ -19,6 +19,7 @@
   title={Efficient Memory Management for Large Language Model Serving with {PagedAttention}},
   author={Kwon, Woosuk and Li, Zhuohan and Zhuang, Siyuan and Sheng, Ying and Zheng, Lianmin and Yu, Cody Hao and Gonzalez, Joseph E and Zhang, Hao and Stoica, Ion},
   booktitle={Proceedings of the 29th Symposium on Operating Systems Principles (SOSP)},
+  pages={611--626},
   year={2023}
 }
 
@@ -81,48 +82,53 @@
 @misc{fineserve,
   title={{FineServe}: Precision-Aware {KV} Slab and Two-Level Scheduling for Heterogeneous Precision {LLM} Serving},
   author={Bin, Kyungmin and Choi, Seungbeom and Son, Jimyoung and Choi, Jieun and Bae, Daseul and Baek, Daehyeon and Moon, Kihyo and Jang, Minsung and Lee, Hyojung},
-  howpublished={arXiv preprint arXiv:2509.06261},
-  year={2025}
+  howpublished={arXiv preprint arXiv:2509.06261v2},
+  year={2025},
+  note={Version 3 (2026) replaced it with a different paper, {JigSLO}}
 }
 
 @inproceedings{morphserve,
   title={{MorphServe}: Efficient and Workload-Aware {LLM} Serving via Runtime Quantized Layer Swapping and {KV} Cache Resizing},
   author={Su, Zhaoyuan and Zhang, Zeyu and Lan, Tingfeng and Wang, Zirui and Shen, Haiying and Yang, Juncheng and Cheng, Yue},
   booktitle={Proceedings of Machine Learning and Systems (MLSys)},
-  year={2026},
-  note={arXiv:2506.02006}
+  volume={8},
+  pages={1056--1075},
+  year={2026}
 }
 
 @misc{mirage,
-  title={Oneiros: {KV} Cache Optimization through Parameter Remapping for Multi-tenant {LLM} Serving},
+  title={{Oneiros}: {KV} Cache Optimization through Parameter Remapping for Multi-tenant {LLM} Serving},
   author={Li, Ruihao and Pal, Shagnik and Pullu, Vineeth Narayan and Sinha, Prasoon and Ryoo, Jeeho and John, Lizy K. and Yadwadkar, Neeraja J.},
-  howpublished={arXiv preprint arXiv:2507.11507},
+  howpublished={arXiv preprint arXiv:2507.11507v2},
   year={2025},
   note={First released as {MIRAGE}}
 }
 
 @inproceedings{ellm,
   title={{eLLM}: Elastic Memory Management Framework for Efficient {LLM} Serving},
-  author={Xu, Jiale and Zhang, Rui and Xiong, Yi and Guo, Cong and Liu, Zihan and Zhou, Yangjie and Hu, Weiming and Wu, Hao and Shao, Changxu and Wang, Ziqing and Yuan, Yongjie and Zhao, Junping and Guo, Minyi and Leng, Jingwen},
-  booktitle={ACM/IEEE Design Automation Conference (DAC)},
-  year={2026},
-  note={arXiv:2506.15155}
+  author={Xu, Jiale and Xiong, Yi and Zhang, Rui and Guo, Cong and Liu, Zihan and Zhou, Yangjie and Hu, Weiming and Wu, Hao and Li, Boyu and Zhao, Junping and Guo, Minyi and Leng, Jingwen and Zhu, Zongwei and Zhou, Xuehai},
+  booktitle={Proceedings of the 63rd ACM/IEEE Design Automation Conference (DAC)},
+  pages={375:1--375:7},
+  year={2026}
 }
 
 @inproceedings{hooper2024kvquant,
   title={{KVQuant}: Towards 10 Million Context Length {LLM} Inference with {KV} Cache Quantization},
   author={Hooper, Coleman and Kim, Sehoon and Mohammadzadeh, Hiva and Mahoney, Michael W and Shao, Yakun Sophia and Keutzer, Kurt and Gholami, Amir},
   booktitle={Advances in Neural Information Processing Systems},
-  year={2024},
-  note={arXiv:2401.18079}
+  volume={37},
+  pages={1270--1303},
+  year={2024}
 }
 
 @inproceedings{liu2024kivi,
   title={{KIVI}: A Tuning-Free Asymmetric 2bit Quantization for {KV} Cache},
   author={Liu, Zirui and Yuan, Jiayi and Jin, Hongye and Zhong, Shaochen and Xu, Zhaozhuo and Braverman, Vladimir and Chen, Beidi and Hu, Xia},
   booktitle={Proceedings of the 41st International Conference on Machine Learning (ICML)},
-  year={2024},
-  note={arXiv:2402.02750}
+  series={Proceedings of Machine Learning Research},
+  volume={235},
+  pages={32332--32344},
+  year={2024}
 }
 
 @inproceedings{kvtuner,
@@ -139,6 +145,8 @@
   title={{H2O}: Heavy-Hitter Oracle for Efficient Generative Inference of Large Language Models},
   author={Zhang, Zhenyu and Sheng, Ying and Zhou, Tianyi and Chen, Tianlong and Zheng, Lianmin and Cai, Ruisi and Song, Zhao and Tian, Yuandong and R{\'e}, Christopher and Barrett, Clark and Wang, Zhangyang and Chen, Beidi},
   booktitle={Advances in Neural Information Processing Systems},
+  volume={36},
+  pages={34661--34710},
   year={2023}
 }
 
@@ -146,6 +154,7 @@
   title={Efficient Streaming Language Models with Attention Sinks},
   author={Xiao, Guangxuan and Tian, Yuandong and Chen, Beidi and Han, Song and Lewis, Mike},
   booktitle={International Conference on Learning Representations (ICLR)},
+  pages={21875--21895},
   year={2024}
 }
 
@@ -153,14 +162,16 @@
   title={{Ada-KV}: Optimizing {KV} Cache Eviction by Adaptive Budget Allocation for Efficient {LLM} Inference},
   author={Feng, Yuan and Lv, Junlin and Cao, Yukun and Xie, Xike and Zhou, S. Kevin},
   booktitle={Advances in Neural Information Processing Systems},
-  year={2025},
-  note={arXiv:2407.11550}
+  volume={38},
+  pages={113152--113188},
+  year={2025}
 }
 
 @inproceedings{song2024powerinfer,
   title={{PowerInfer}: Fast Large Language Model Serving with a Consumer-grade {GPU}},
   author={Song, Yixin and Mi, Zeyu and Xie, Haotong and Chen, Haibo},
   booktitle={Proceedings of the 30th Symposium on Operating Systems Principles (SOSP)},
+  pages={590--606},
   year={2024}
 }
 
@@ -168,6 +179,9 @@
   title={{FlexGen}: High-Throughput Generative Inference of Large Language Models with a Single {GPU}},
   author={Sheng, Ying and Zheng, Lianmin and Yuan, Binhang and Li, Zhuohan and Ryabinin, Max and Chen, Beidi and Liang, Percy and R{\'e}, Christopher and Stoica, Ion and Zhang, Ce},
   booktitle={Proceedings of the 40th International Conference on Machine Learning (ICML)},
+  series={Proceedings of Machine Learning Research},
+  volume={202},
+  pages={31094--31116},
   year={2023}
 }
 
@@ -178,10 +192,12 @@
   year={2024}
 }
 
-@misc{he2024zipcache,
+@inproceedings{he2024zipcache,
   title={{ZipCache}: Accurate and Efficient {KV} Cache Quantization with Salient Token Identification},
   author={He, Yefei and Zhang, Luoming and Wu, Weijia and Liu, Jing and Zhou, Hong and Zhuang, Bohan},
-  howpublished={arXiv preprint arXiv:2405.14256},
+  booktitle={Advances in Neural Information Processing Systems},
+  volume={37},
+  pages={68287--68307},
   year={2024}
 }
 
@@ -189,8 +205,8 @@
   title={Cocktail: Chunk-Adaptive Mixed-Precision Quantization for Long-Context {LLM} Inference},
   author={Tao, Wei and Zhang, Bin and Qu, Xiaoyang and Wan, Jiguang and Wang, Jianzong},
   booktitle={Design, Automation and Test in Europe Conference (DATE)},
-  year={2025},
-  note={arXiv:2503.23294}
+  pages={1--7},
+  year={2025}
 }
 
 @inproceedings{vaswani2017attention,
@@ -198,20 +214,23 @@
   author={Vaswani, Ashish and Shazeer, Noam and Parmar, Niki and Uszkoreit, Jakob and Jones, Llion and Gomez, Aidan N and Kaiser, {\L}ukasz and Polosukhin, Illia},
   booktitle={Advances in Neural Information Processing Systems},
   volume={30},
+  pages={5998--6008},
   year={2017}
 }
 
 @inproceedings{hsieh2024ruler,
   title={{RULER}: What's the Real Context Size of Your Long-Context Language Models?},
   author={Hsieh, Cheng-Ping and Sun, Simeng and Kriman, Samuel and Acharya, Shantanu and Rekesh, Dima and Jia, Fei and Zhang, Yang and Ginsburg, Boris},
-  booktitle={Conference on Language Modeling},
+  booktitle={Conference on Language Modeling (COLM)},
   year={2024}
 }
 
 @inproceedings{chen2024arkvale,
   title={{ArkVale}: Efficient Generative {LLM} Inference with Recallable Key-Value Eviction},
   author={Chen, Renze and Wang, Zhuofeng and Cao, Beiquan and Wu, Tong and Zheng, Size and Li, Xiuhong and Wei, Xuechao and Yan, Shengen and Li, Meng and Liang, Yun},
-  booktitle={Advances in Neural Information Processing Systems (NeurIPS)},
+  booktitle={Advances in Neural Information Processing Systems},
+  volume={37},
+  pages={113134--113155},
   year={2024}
 }
 
@@ -219,6 +238,9 @@
   title={{ShadowKV}: {KV} Cache in Shadows for High-Throughput Long-Context {LLM} Inference},
   author={Sun, Hanshi and Chang, Li-Wen and Bao, Wenlei and Zheng, Size and Zheng, Ningxin and Liu, Xin and Dong, Harry and Chi, Yuejie and Chen, Beidi},
   booktitle={Proceedings of the 42nd International Conference on Machine Learning (ICML)},
+  series={Proceedings of Machine Learning Research},
+  volume={267},
+  pages={57355--57373},
   year={2025}
 }
 
@@ -228,4 +250,70 @@
   booktitle={18th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
   pages={155--172},
   year={2024}
+}
+
+@inproceedings{alizadeh2024flash,
+  title={{LLM} in a flash: Efficient Large Language Model Inference with Limited Memory},
+  author={Alizadeh, Keivan and Mirzadeh, Seyed Iman and Belenko, Dmitry and Khatamifard, S. and Cho, Minsik and Del Mundo, Carlo C. and Rastegari, Mohammad and Farajtabar, Mehrdad},
+  booktitle={Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)},
+  pages={12562--12584},
+  year={2024}
+}
+
+@misc{xue2024powerinfer2,
+  title={{PowerInfer-2}: Fast Large Language Model Inference on a Smartphone},
+  author={Xue, Zhenliang and Song, Yixin and Mi, Zeyu and Zheng, Xinrui and Xia, Yubin and Chen, Haibo},
+  howpublished={arXiv preprint arXiv:2406.06282},
+  year={2024}
+}
+
+@inproceedings{tang2024quest,
+  title={{QUEST}: Query-Aware Sparsity for Efficient Long-Context {LLM} Inference},
+  author={Tang, Jiaming and Zhao, Yilong and Zhu, Kan and Xiao, Guangxuan and Kasikci, Baris and Han, Song},
+  booktitle={Proceedings of the 41st International Conference on Machine Learning (ICML)},
+  series={Proceedings of Machine Learning Research},
+  volume={235},
+  pages={47901--47911},
+  year={2024}
+}
+
+@inproceedings{kang2024gear,
+  title={{GEAR}: An Efficient Error Reduction Framework for {KV} Cache Compression in {LLM} Inference},
+  author={Kang, Hao and Zhang, Qingru and Kundu, Souvik and Jeong, Geonhwa and Liu, Zaoxing and Krishna, Tushar and Zhao, Tuo},
+  booktitle={Proceedings of the 4th NeurIPS Efficient Natural Language and Speech Processing Workshop},
+  series={Proceedings of Machine Learning Research},
+  volume={262},
+  pages={305--321},
+  year={2024}
+}
+
+@inproceedings{lin2025qserve,
+  title={{QServe}: {W4A8KV4} Quantization and System Co-design for Efficient {LLM} Serving},
+  author={Lin, Yujun and Tang, Haotian and Yang, Shang and Zhang, Zhekai and Xiao, Guangxuan and Gan, Chuang and Han, Song},
+  booktitle={Proceedings of Machine Learning and Systems (MLSys)},
+  volume={7},
+  year={2025}
+}
+
+@inproceedings{duanmu2024skvq,
+  title={{SKVQ}: Sliding-window Key and Value Cache Quantization for Large Language Models},
+  author={Duanmu, Haojie and Yuan, Zhihang and Li, Xiuhong and Duan, Jiangfei and Zhang, Xingcheng and Lin, Dahua},
+  booktitle={Conference on Language Modeling (COLM)},
+  year={2024}
+}
+
+@inproceedings{li2024snapkv,
+  title={{SnapKV}: {LLM} Knows What You are Looking for Before Generation},
+  author={Li, Yuhong and Huang, Yingbing and Yang, Bowen and Venkitesh, Bharat and Locatelli, Acyr and Ye, Hanchen and Cai, Tianle and Lewis, Patrick and Chen, Deming},
+  booktitle={Advances in Neural Information Processing Systems},
+  volume={37},
+  pages={22947--22970},
+  year={2024}
+}
+
+@inproceedings{cai2025pyramidkv,
+  title={{PyramidKV}: Dynamic {KV} Cache Compression based on Pyramidal Information Funneling},
+  author={Cai, Zefan and Zhang, Yichi and Gao, Bofei and Liu, Yuliang and Li, Yucheng and Liu, Tianyu and Lu, Keming and Xiong, Wayne and Dong, Yue and Hu, Junjie and Xiao, Wen},
+  booktitle={Conference on Language Modeling (COLM)},
+  year={2025}
 }
