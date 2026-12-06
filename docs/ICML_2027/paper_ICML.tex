@@ -203,7 +203,7 @@ contention. The CUDA virtual memory management interface \citep{cudavmm}
 reserves address ranges independently of physical memory, so a cache can map
 memory granule by granule and give it back.
 
-The related work falls into five families, which we take from the furthest from
+The related work falls into six families, which we take from the furthest from
 this work to the closest.
 
 \paragraph{Adaptive serving.} PagedAttention \citep{kwon2023pagedattention}
@@ -219,7 +219,11 @@ private reservation is never returned to the driver.
 \paragraph{Consumer and edge inference.} llama.cpp \citep{llamacpp} and Ollama
 \citep{ollama} bring quantised models to personal machines, PowerInfer
 \citep{song2024powerinfer} splits work between GPU and CPU by neuron activity,
-and FlexGen \citep{sheng2023flexgen} offloads to host memory and disk. They
+and FlexGen \citep{sheng2023flexgen} offloads to host memory and disk. LLM in a
+Flash \citep{alizadeh2024flash} and PowerInfer-2 \citep{xue2024powerinfer2}
+stream weights from flash storage; PowerInfer-2 notes that a phone runs other
+applications, but sets its memory budget for each run and moves only weights
+within it. They
 treat capacity as fixed when the model loads; Section~\ref{sec:survival}
 measures what that means for llama.cpp under contention.
 
@@ -229,20 +233,29 @@ memory and recalls those a query needs, InfiniGen \citep{lee2024infinigen}
 prefetches the entries the next layer will attend to, and ShadowKV
 \citep{sun2025shadowkv} keeps low-rank keys on the GPU and fetches values for
 sparse attention. They spend the host link's bandwidth to save device memory,
-and those that read only part of what they keep give up exactness again. We
+and those that read only part of what they keep give up exactness again; Quest
+\citep{tang2024quest}, which keeps the whole cache on the GPU and reads only the
+pages the query bounds as critical, saves bandwidth, not memory. We
 run the exact, dense end of the family at equal bytes, every page a plan
 chooses read from host memory at FP16 every step (Section~\ref{sec:rq3}).
 
 \paragraph{Uniform cache quantisation.} KVQuant \citep{hooper2024kvquant} and
 KIVI \citep{liu2024kivi} show that the cache tolerates aggressive quantisation;
-KIVI quantises keys per channel and values per token and reaches two bits. We
-adopt KIVI's quantiser. Its precision is chosen once, before the session, and
-identically for every position.
+KIVI quantises keys per channel and values per token and reaches two bits.
+GEAR \citep{kang2024gear} corrects the quantisation error with low-rank and sparse
+terms, QServe \citep{lin2025qserve} serves a 4-bit cache to large batches, and
+SKVQ \citep{duanmu2024skvq}, like KIVI, holds a recent window at full precision
+over a low-bit body. We adopt KIVI's quantiser. In each, precision is chosen
+once, before the session, and is the same for every position but a recent window
+or a few outlier values.
 
 \paragraph{Attention-guided eviction.} H2O \citep{zhang2023h2o} keeps the
 tokens that accumulate attention, StreamingLLM \citep{xiao2024streamingllm}
 keeps the initial ``attention sink'' with a recent window, and Ada-KV
-\citep{feng2024adakv} spreads the budget across heads. We borrow the signal;
+\citep{feng2024adakv} spreads the budget across heads. SnapKV \citep{li2024snapkv}
+and PyramidKV \citep{cai2025pyramidkv} keep, at prefill, the prompt positions
+the prompt's last tokens attend to, PyramidKV with budgets that shrink with depth. We
+borrow the signal;
 eviction itself is irreversible and its budget fixed.
 
 \paragraph{Mixed-precision cache quantisation.} The closest family varies
