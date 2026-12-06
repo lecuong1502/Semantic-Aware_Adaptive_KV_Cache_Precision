@@ -85,11 +85,18 @@ a contention that runs the static engine out of memory, returning 748\,MiB that
 the driver sees. Across four scenarios of five runs each, it survived every run
 the static engine failed but one that pressed it to its floor; llama.cpp, which
 reserves its cache at load, survives as well, its FP16 cache refusing the other
-process up to 364\,MiB. At equal reclaimed bytes, 80\% of them, attention-guided
+process up to 364\,MiB. A static INT8 cache survives the same runs and loses
+less over a session, a mean KL of $2 \times 10^{-5}$ against the adaptive
+engine's estimated 0.036, but holds its bits from the first token and can go no
+lower; the adaptive engine held FP16 57--61\% of the time over four simulated
+scenarios and reaches INT2 when contention demands it. At equal
+reclaimed bytes, 80\% of them, attention-guided
 allocation keeps the next-token distribution 3.6 times closer to full precision
-than uniform allocation, where a page's score ranks its downgrade's damage
+than uniform allocation, where the score, from the attention a page has
+already received, ranks its downgrade's damage to the continuation
 ($\rho = 0.35$). It answers no more of an easy needle set, 48 of 50 against 49,
-where the score does not ($\rho = 0.03$). On five RULER tasks below their
+where the score does not rank the damage to a later question
+($\rho = 0.03$). On five RULER tasks below their
 ceiling it answers more at 80\%, 123 of 250 against 99 at 8K and 98 against 51
 at 32K ($p \le 0.0015$), mostly on variable tracking, and fewer at 70\%, where
 needle-shaped fillers hide the needle; on Llama-3.2-1B it answers 134 against
@@ -173,7 +180,8 @@ holding the reclaimed bytes equal between score sources and eviction. At 80\%
 of the bytes reclaimed, attention-guided allocation kept the output distribution
 closer to full precision than uniform (mean KL 0.028 against 0.101) and answered
 more of RULER's tasks below their ceiling (98 of 250 against 51 at 32K), though
-no more of an easy needle set, and downgrading kept three times the answers of
+no more of an easy needle set, whose damage the score does not rank, and
+downgrading kept three times the answers of
 evicting the same bytes. Our score is not the best of them: ZipCache's, on the
 same planner, answered more of RULER at 70\% and no fewer at 80\%.
 \end{itemize}
@@ -670,6 +678,20 @@ the uniform source completed and the random and attention-guided ones ran out
 sources apart. Over these 140 runs and S5's seven the monitor missed no
 detectable RED episode and raised no false one (Appendix~\ref{app:survival}).
 
+\paragraph{Against static INT8.} Static INT8 and INT4 completed the same runs
+as the attention-guided engine, all three failing only S3's first draw, and
+their sessions lost less: a continuation KL of $2 \times 10^{-5}$ and 0.0054,
+at 8.63 and 4.63 bits, against 0.036 estimated by the rule fixed beforehand at
+12.3--12.5 bits, the adaptive engines having spent their pressured stretches
+near INT2 (Table~\ref{tab:held}). A static engine buys survival with a tier chosen
+before the contention is known: INT8 frees at most 46\% of an FP16 cache's
+bytes, too little for that draw, which the uniform source survived from its
+floor; of the static engines only INT2, at a KL of 0.19 throughout, survived
+every matrix run. The adaptive engine removes that choice, holding FP16 whenever no
+contention comes and reaching INT2 when it does. Its case is that range, not
+session quality; where contention is known to stay within INT8's margin,
+static INT8 is the better engine.
+
 \begin{table}[t]
 \caption{Runs that completed every token, of five a cell in the pulse grid
 (S1), the pulse train (S2), RQ1's arrivals (S3) and RQ1's replays (S4), or of
@@ -1026,7 +1048,9 @@ detects it within a quarter of a second; and that an engine which reallocates
 cache precision at runtime, page by page, and returns the memory to the driver,
 survives a contention that ends a static engine whose cache grows, in every run
 of four scenarios that ended one but a draw that pressed it to its floor, where an
-engine that reserves its cache survives by refusing that memory to others. At equal
+engine that reserves its cache survives by refusing that memory to others. A
+static INT8 cache survives them too, with less loss over a session, but holds
+its bits whether contention comes or not and can go no lower. At equal
 bytes, allocating
 that precision by attention kept the model's output closer to full precision
 than allocating it uniformly, and more of RULER's answers at 80\% though fewer
@@ -1054,9 +1078,9 @@ The author thanks Ng\^o V\u{a}n Linh for supervising this work, and for
 insisting that a systems claim is only as good as the measurement behind it.
 \fi
 
-\section*{AI Use Statement}
+\section*{AI Disclosure Statement}
 
-% TODO(owner): confirm that this statement matches how AI tools were used, as
+% Confirmed by the owner (2026-12-06) as matching how AI tools were used, as
 % ICML 2027's policy on generative AI requires.
 An AI coding assistant, Claude Code, was used throughout this work: to write
 and test parts of the engine's code under the authors' design and review, to

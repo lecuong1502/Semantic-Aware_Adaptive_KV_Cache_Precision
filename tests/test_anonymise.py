@@ -84,6 +84,9 @@ def _repo(tmp_path: Path) -> Path:
     (repo / "docs").mkdir()
     (repo / "src" / "a.py").write_text(f'"""Written by {NAME}."""\nx = 1\n')
     (repo / "src" / "b.py").write_text("y = 2\n")
+    (repo / "LICENSE").write_text("Apache License\n")
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nlicense = { file = "LICENSE" }\nversion = "0"\n')
     (repo / "docs" / "thesis.tex").write_text(f"{NAME}\n")
     (repo / "README.md").write_text("by mhanh42, https://example.com, #12\n")
     log = repo / anonymise.LOG
@@ -100,7 +103,9 @@ def test_the_review_copy_holds_the_code_and_log_redacted_and_an_anonymous_readme
     out = tmp_path / "review"
     report = anonymise.build(out, anonymise.Scrubber(TERMS), repo=repo, runs=[])
     assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == [
-        "README.md", anonymise.LOG, REDACTED, "src/a.py", "src/b.py"]
+        "README.md", anonymise.LOG, REDACTED, "pyproject.toml", "src/a.py", "src/b.py"]
+    # ICML: "author names and licenses should be removed" from the code.
+    assert (out / "pyproject.toml").read_text() == '[project]\nname = "x"\nversion = "0"\n'
     assert (out / "src" / "a.py").read_text() == '"""Written by [redacted]."""\nx = 1\n'
     assert report == {"files": {"src/a.py": 1}, "log_entries": 1, "log_replaced": 1}
     assert benchlog.verify(out / anonymise.LOG,
