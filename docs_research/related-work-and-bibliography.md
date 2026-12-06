@@ -266,7 +266,7 @@ Changes made:
 | kamradt2023needle | repository renamed to gkamradt/needle-in-a-haystack (the old URL redirects) | github.com |
 | fineserve | pinned to arXiv:2509.06261**v2**: v3 (17 Nov 2026) replaced the paper with a different one, "JigSLO", so the bare id no longer leads to FineServe; no venue found | arxiv.org/abs/2509.06261v2 |
 | morphserve | MLSys 2026 confirmed; vol. 8, 1056–1075; note dropped | proceedings.mlsys.org |
-| mirage | published as "Elastic Memory Remapping for Multi-tenant LLM Serving", ACM SIGOPS Operating Systems Review 60(1):41–49 (2026), same seven authors, abstract presents Oneiros | Crossref deposit of 10.1145/3830422.3830427 (ACM refused) |
+| mirage | kept at arXiv by the owner's choice (2026-12-06), pinned to v2, whose title is Oneiros (v1 was MIRAGE). A published version exists, "Elastic Memory Remapping for Multi-tenant LLM Serving", ACM SIGOPS Operating Systems Review 60(1):41–49 (2026), same seven authors, abstract presents Oneiros; not cited, since whether OSR reviewed it as a conference would is not known | arxiv.org/abs/2507.11507v2; Crossref deposit of 10.1145/3830422.3830427 (ACM refused) |
 | ellm | DAC 2026 confirmed, article 375, pages 375:1–375:7; author list as published (adds Li, Zhu, Zhou; drops Shao, Wang, Yuan; Xiong before Zhang) | Crossref deposit of 10.1145/3770743.3804144 (ACM refused); the same 14 authors in the same order, and the article number, in the dblp record `conf/dac/XuXZGLZHWLZGLZZ26` the owner downloaded |
 | he2024zipcache | arXiv replaced by NeurIPS 2024, vol. 37, 68287–68307 | papers.nips.cc |
 | tao2025cocktail | DATE 2025 confirmed, pages 1–7; note dropped | Crossref deposit of 10.23919/DATE64628.2025.10992912 |
@@ -282,12 +282,9 @@ Ollama, NVIDIA's) are not papers and were not checked here.
 
 ## Open, for the owner
 
-- **Read from Crossref, not the publisher's page:** the Oneiros article in SIGOPS
-  OSR. (eLLM's author list is settled, dblp's record agreeing with Crossref, and
-  RoFormer's, the owner having read it on the article page.) Whether
-  OSR's article was peer reviewed like a conference paper is not known; the bib
-  cites it as the published version. A look at dl.acm.org and ScienceDirect in a
-  browser would settle all three.
+- **Settled by the owner:** eLLM's author list (dblp's record agrees with
+  Crossref), RoFormer's (read on the article page), and Oneiros, cited at arXiv
+  rather than its SIGOPS OSR version.
 - **COLM booktitles:** COLM prints no proceedings name; the entries use
   "Conference on Language Modeling (COLM)", as RULER's did.
 - **PowerInfer-2:** arXiv only as far as could be checked.
